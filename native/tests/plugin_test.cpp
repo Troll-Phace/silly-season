@@ -73,6 +73,7 @@ struct Career {
     std::mt19937 rng{12345};
     std::map<uint32_t, std::string> by_stat; // the baseline's drivers
     bool loaded = false, at_hub = false;
+    int reported_year = 0;
     // cars a session adds to the career's race seats (another addon's entry list): driver stat ids, raced for this team
     std::vector<uint32_t> extra_cars;
     std::string extra_team = "sauber";
@@ -269,7 +270,7 @@ struct Career {
     void context()
     {
         g.set_mode(mode == SWOFTY_CAREER_MY_TEAM ? events::Mode::my_team : events::Mode::driver_career);
-        g.set_career(id, group);
+        g.set_career(id, group, reported_year);
         g.career_id = id;
     }
     void create()
@@ -297,6 +298,7 @@ struct Career {
         context();
         at_hub = true;
         g.fire("career.hub", 1, mode, &::fake::career_state);
+        g.hook("career.hub");
     }
     void leave_hub()
     {
@@ -481,8 +483,9 @@ void registration(::fake::Game &g)
     check(::fake::Game::logged("is not a") == 0, "every setting of the code is an option of swofty.json");
     check(g.handlers("career.loaded") == 1 && g.handlers("career.saving") == 1 && g.handlers("career.unloaded") == 1,
           "career loaded, saving and unloaded are handled");
-    check(g.handlers("telemetry.overtake") == 1 && g.handlers("race.start") == 1 && g.handlers("career.hub") == 1,
-          "the hub, lights out and the overtakes are subscribed");
+    check(g.handlers("telemetry.overtake") == 1 && g.handlers("race.start") == 1 && g.handlers("career.hub") == 2 &&
+              g.handlers("career.season.start") == 1,
+          "the market and display observe HQ, with separate season-start, race and overtake handlers");
     check(g.frame_fns.size() == 1, "one frame callback");
     check(!g.published.empty() && g.published[0] == "silly_season.market", "the market service is published");
     check(::fake::Game::logged("baseline: ok") == 1, "the baseline was read");
@@ -1233,6 +1236,7 @@ void progressive_career(::fake::Game &g, const json::Value &baseline)
     ::fake::career_state.player_team = human_team << 16;
     g.rounds = rounds;
     size_t from = ::fake::log_lines.size();
+    c.reported_year = year;
     c.load();
     c.enter_hub();
     g.frames(2.5);
@@ -1439,6 +1443,7 @@ void progressive_switch(::fake::Game &g, const json::Value &baseline)
     Career b(g, baseline, "f1_career_2026", "f1_career_sw_progressive.driver_career:{prog-b}", "lewis_hamilton");
     b.group = kRealGroup;
     size_t cars = progressive_rows(g, 2017);
+    b.reported_year = 2017;
     g.rounds = 20;
     ::fake::entity[0x2f8] = 1; // the game is still filling the rows
     size_t from = ::fake::log_lines.size();

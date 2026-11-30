@@ -64,6 +64,7 @@ struct Pc1History {
                     code = "SAU";
                 }
                 teams.push_back(json::Value::object({{"slot", slot}, {"name", name}, {"code", code},
+                                                      {"team_ref", team == "forceindia_26" ? "game/pc1_force" : ""},
                                                       {"drivers", json::Value(std::move(drivers))}}));
             }
             g_real["seasons"][std::to_string(year)]["teams"] = std::move(teams);
@@ -116,7 +117,7 @@ void pc1_check_save(const ::fake::Game &g, const std::string &id, const char *st
 bool pc1_mode(int year, bool real)
 {
     return g_loaded && g_state.season_index == 0 && g_state.year == year && g_state.real == real && g_real_now == real &&
-           g_ov.year == year && g_ov.real == real && !g_ov.waiting_year;
+           g_ov.year == year && g_ov.real == real;
 }
 
 void pc1_check_pending(const ::fake::Game &g, const Career &c, const char *stage)
@@ -142,6 +143,11 @@ void progressive_pc1(::fake::Game &g, const json::Value &baseline, bool oracle)
     Career a(g, baseline, "f1_career_2026", "f1_career_sw_progressive.driver_career:{pc1-delayed}", "lewis_hamilton");
     a.group = kRealGroup;
     Pc1History fixture(a);
+    teams::Identity identity;
+    identity.names.title = Text::literal("Force India");
+    identity.names.code = "FOR";
+    identity.colours.menu = Colour("#F596C8");
+    g.registry.stock(teams::identities, "pc1_force", identity);
     const auto default_matches = std::count_if(fixture.initial.begin(), fixture.initial.end(), [](const Pc1Row &row) {
         return g_real_looks[2026].count(static_cast<uint32_t>(row.look)) != 0;
     });
@@ -160,6 +166,13 @@ void progressive_pc1(::fake::Game &g, const json::Value &baseline, bool oracle)
         check(pc1_mode(2026, false), "temporary grid starts the 2026 normal market and F7 panel");
         pc1_check_save(g, a.id, "temporary default grid", 2026, false);
     }
+
+    check(g_ov.waiting_year, "an unreported year hides the provisional 2026 branding");
+    career::events::SeasonStart report{sizeof(report), 1, 2017, 0};
+    g.hook("career.season.start", &report);
+    g.frames(0.2);
+    check(g_ov.display_year == 2017 && !g_ov.waiting_year && g_state.year == 2026,
+          "the owner's late report refreshes F7 at this HQ without restarting the market");
 
     // 2017 is the scenario's ground truth. There is no owner-ready signal in the production callback contract.
     Pc1History::publish(fixture.historical);
@@ -203,6 +216,7 @@ void progressive_pc1(::fake::Game &g, const json::Value &baseline, bool oracle)
     visit(b, g);
     pc1_check_pending(g, b, "ten looks each from 2017 and 2018");
 
+    b.reported_year = 2017;
     rows = fixture.historical;
     std::reverse(rows.begin(), rows.end());
     Pc1History::publish(rows);
@@ -216,12 +230,11 @@ void progressive_pc1(::fake::Game &g, const json::Value &baseline, bool oracle)
         if (team.id == "sauber_26")
             sauber = &team;
     }
-    check(force_india && force_india->name == "Force India" && force_india->code == "FIN" &&
+    check(force_india && force_india->name == "Force India" && force_india->code == "FOR" &&
               sauber && sauber->name == "Sauber" && sauber->code == "SAU",
           "the confirmed control shows historical names and codes on F7");
-    check(force_india && force_india->col == baseline["teams"]["forceindia_26"]["colour"].as_int() &&
-              sauber && sauber->col == baseline["teams"]["sauber_26"]["colour"].as_int(),
-          "F7 still uses the baseline colours for those historical teams");
+    check(force_india && force_india->col == 0xF596C8 && sauber && sauber->col == 0x808080,
+          "the badge takes its effective era colour and a missing identity gets a neutral colour");
     pc1_check_save(g, b.id, "reordered 2017 grid", 2017, true);
     check(!original_copy.empty() && g.files.at(storage_path(a.id)) == original_copy,
           "saving the 2017 career leaves the first career's saved copy intact");
@@ -230,13 +243,43 @@ void progressive_pc1(::fake::Game &g, const json::Value &baseline, bool oracle)
 
     begin("PC1: reopen the first career with its 2017 rows already live");
     Pc1History::publish(fixture.historical);
+    a.reported_year = 2017;
     a.load();
     a.enter_hub();
     g.frames(2.5);
     check(g_state.career == a.id && pc1_mode(delayed_year, oracle),
           oracle ? "the reopened career reads 2017 in history mode" : "the reopened career keeps 2026 in normal mode");
+    const auto *card = g_ov.team_card("forceindia_26");
+    check(g_ov.display_year == 2017 && card && card->name == "Force India" && card->code == "FOR" && card->col == 0xF596C8,
+          "reloading the saved 2026 market gets its 2017 team card from the career context alone");
     pc1_check_grid(a, fixture.historical, "reopened 2017 grid");
     pc1_check_save(g, a.id, "after reload", delayed_year, oracle);
+    const std::string saved_name = g_state.team("forceindia_26")->name;
+    ss::NewsItem story;
+    story.id = g_state.next_news_id++;
+    story.year = g_state.year;
+    story.to = "forceindia_26";
+    story.kind = "staff";
+    story.official = true;
+    story.title = saved_name + " signs a director";
+    story.body = "The director joins " + saved_name + ".";
+    g_state.news.push_back(story);
+    g_state.banner_news = story.id - 1;
+    update_overlay(settings());
+    check(!g_ov.banners.empty() && g_ov.banners.back().title == "Force India signs a director" &&
+              g_ov.banners.back().body == "The director joins Force India." && g_state.news.back().title == story.title,
+          "banner copy uses the display identity and the stored story retains its original text");
+    g.set_career("other-slot", kRealGroup, 2018);
+    g.hook("career.hub");
+    g.frames(0.2);
+    check(g_ov.display_year == 2017, "a late context from another slot cannot change this display");
     a.unload();
+    b.reported_year = 2018;
+    b.load();
+    b.enter_hub();
+    g.frames(0.2);
+    check(g_ov.display_year == 2018 && !g_ov.waiting_year && g_state.year == 2017,
+          "switching to a different reported year uses the new slot, independently of its saved market");
+    b.unload();
     end();
 }

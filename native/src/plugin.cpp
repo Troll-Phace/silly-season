@@ -37,6 +37,7 @@
 #include <swofty/storage.hpp>
 #include <swofty/systems/career.hpp>
 #include <swofty/systems/drivers.hpp>
+#include <swofty/systems/teams.hpp>
 #include <swofty/systems/content.hpp>
 #include <swofty/telemetry.hpp>
 #include <swofty/view.hpp>
@@ -895,10 +896,24 @@ void start(const std::string &group); // game_pool.inl: read the career's driver
 }
 void start_db_labels(); // the game database's driver labels, read in the background (below)
 
-// a career of a data group the baseline knows
+struct DisplayBrand {
+    std::string name, code;
+    uint32_t colour = 0x808080;
+};
+
+struct ProgressiveDisplay {
+    int year = 0, season = -1;
+    bool refresh = false;
+    std::map<std::string, DisplayBrand> teams;
+};
+ProgressiveDisplay progressive_display;
+
+void observe_display_year(const events::Context &ctx, const career::events::SeasonStart *start = nullptr);
+
 void begin_career(const events::Context &ctx, bool fresh)
 {
     std::lock_guard lock(g_lock);
+    progressive_display = {};
     if (!g_baseline_ok && !load_baseline())
         return;
     const auto &view = ctx.career();
@@ -924,6 +939,7 @@ void begin_career(const events::Context &ctx, bool fresh)
         return;
     }
     begin_market(group, market_id(career_id(&ctx), group, fresh), fresh);
+    observe_display_year(ctx);
 }
 
 void begin_market(const std::string &group, const std::string &id, bool fresh)
@@ -2933,7 +2949,7 @@ struct OverlayData {
     bool waiting_year = false; // 1.1.3: a Progressive career whose real year isn't known yet: the panel says so
     bool real = false; // history mode: the real season is told
     int version = 0;
-    int year = 0, round = 0, rounds = 24;
+    int year = 0, display_year = 0, round = 0, rounds = 24;
     bool finalised = false;
     int open_seats = 0; // 1.1.3 (15 Nov): the new season's seats the game hasn't shown yet (State::seat_checks)
     int unread = 0, seats_in_play = 0, open_talks = 0, done_deals = 0;
@@ -3075,15 +3091,82 @@ std::atomic<int> g_press_answer_id{0};
 std::atomic<bool> g_press_from_hub{false};
 bool g_overlay_ready = false;
 
-std::string team_name_of(const ss::State &st, const std::string &id)
+// Called under g_lock. The owner may report its year during the first HQ, after our market callback.
+void observe_display_year(const events::Context &ctx, const career::events::SeasonStart *start)
 {
-    const ss::Team *t = st.team(id);
-    return t ? t->name : id;
+    const auto &view = ctx.career();
+    if (!g_loaded || !g_real_career || !view || view->data_group != kRealGroup || view->id.empty() ||
+        (view->id != g_state.career && view->id != g_slot_raw))
+        return;
+    const int season = start ? start->season_index : view->season;
+    if (season < progressive_display.season)
+        return;
+    const int year = start ? start->year : view->year;
+    if (season < 0 || year < 0 || (year > 0 && year < g_real_first))
+        return;
+    if (!year && season == progressive_display.season)
+        return;
+    if (year && (year != progressive_display.year || season != progressive_display.season))
+        log("[silly-season] display: Progressive year %d, season index %d, career %s", year, season, view->id.c_str());
+    progressive_display.year = year;
+    progressive_display.season = season;
+    progressive_display.refresh = true;
+}
+
+void refresh_display_brands()
+{
+    auto &display = progressive_display;
+    display.refresh = false;
+    display.teams.clear();
+    const auto &catalogue = std::as_const(g_real);
+    const auto *rows = catalogue["seasons"][std::to_string(display.year)]["teams"].if_array();
+    if (!rows)
+        return;
+    for (const auto &row : *rows) {
+        auto slot = g_real_slots.find(static_cast<int>(row["slot"].as_int()));
+        if (slot == g_real_slots.end())
+            continue;
+        DisplayBrand brand{std::string(row["name"].as_string()), std::string(row["code"].as_string())};
+        std::string ref(row["team_ref"].as_string());
+        if (const auto stock = row["stock_team"].as_string(); !stock.empty()) {
+            if (ref.empty()) ref = "game/" + std::string(stock);
+            brand.colour = static_cast<uint32_t>(g_baseline["teams"][std::string(stock)]["colour"].as_int(brand.colour));
+        }
+        if (!ref.empty()) {
+            if (auto identity = teams::identities.get(teams::identities[ref])) {
+                const auto &title = identity->names.title;
+                auto name = title.is_literal() ? std::optional<std::string>(title.str()) : lang::text(title.str());
+                if (name && !name->empty() && (title.is_literal() || *name != title.str()))
+                    brand.name = *name;
+                if (!identity->names.code.empty())
+                    brand.code = identity->names.code;
+                brand.colour = identity->colours.menu.argb() & 0xffffff;
+            }
+        }
+        display.teams.emplace(slot->second, std::move(brand));
+    }
 }
 
 void update_overlay(const ss::Settings &s) // flow thread, g_lock held
 {
     const ss::State &st = g_state;
+    if (progressive_display.refresh)
+        refresh_display_brands();
+    // Project just the teams. Results, contracts and all market decisions continue to use the saved state.
+    std::vector<ss::Team> branded;
+    if (g_real_career && !progressive_display.teams.empty()) {
+        branded = st.teams;
+        for (auto &team : branded) {
+            auto it = progressive_display.teams.find(team.id);
+            if (it == progressive_display.teams.end())
+                continue;
+            const auto &brand = it->second;
+            if (!brand.name.empty()) team.name = brand.name;
+            if (!brand.code.empty()) team.code = brand.code;
+            team.colour = brand.colour;
+        }
+    }
+    const auto &display_teams = branded.empty() ? st.teams : branded;
     bool es = s.lang != "en";
     auto dname = [&](const std::string &id) {
         if (!st.player.empty() && id == st.player)
@@ -3091,10 +3174,50 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
         const ss::Driver *d = st.driver(id);
         return d ? d->name : id;
     };
-    auto team_of = [&](const std::string &id) { return st.team(id); };
+    auto team_of = [&](const std::string &id) -> const ss::Team * {
+        for (const auto &team : display_teams)
+            if (team.id == id) return &team;
+        return nullptr;
+    };
+    auto team_name = [&](const std::string &id) {
+        const auto *team = team_of(id);
+        return team ? team->name : id;
+    };
+    // Stored stories already contain the market's team names. Translate complete names in the display copy,
+    // in one pass so a new historical name cannot itself be translated as a different team.
+    auto story_text = [&](const std::string &text, int year) {
+        if (branded.empty() || year != st.year) return text;
+        std::string result;
+        size_t pos = 0;
+        while (pos < text.size()) {
+            size_t next = std::string::npos, length = 0;
+            const ss::Team *replacement = nullptr;
+            for (size_t i = 0; i < branded.size(); ++i) {
+                const auto &name = st.teams[i].name;
+                if (name.empty()) continue;
+                size_t at = text.find(name, pos);
+                while (at != std::string::npos &&
+                       ((at && std::isalnum(static_cast<unsigned char>(text[at - 1]))) ||
+                        (at + name.size() < text.size() && std::isalnum(static_cast<unsigned char>(text[at + name.size()])))))
+                    at = text.find(name, at + 1);
+                if (at != std::string::npos && (at < next || (at == next && name.size() > length))) {
+                    next = at;
+                    length = name.size();
+                    replacement = &branded[i];
+                }
+            }
+            result.append(text, pos, next == std::string::npos ? next : next - pos);
+            if (!replacement) break;
+            result += replacement->name;
+            pos = next + length;
+        }
+        return result;
+    };
     OverlayData o;
     o.es = es;
     o.year = st.year;
+    o.display_year = g_real_career ? progressive_display.year : st.year;
+    o.waiting_year = g_real_career && (!o.display_year || st.season_index < 0 || progressive_display.season < st.season_index);
     o.round = st.round;
     o.rounds = st.rounds;
     o.finalised = st.finalised;
@@ -3116,12 +3239,12 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
                     ++top.updates;
                     top.unread = top.unread || unread;
                     if (top.older.size() < 4)
-                        top.older.push_back(it->title);
+                        top.older.push_back(story_text(it->title, it->year));
                     continue;
                 }
             if (!key.empty())
                 story[key] = o.news.size();
-            o.news.push_back({it->id, it->year, it->round, it->kind, it->title, it->body, unread, 0, {}, it->driver,
+            o.news.push_back({it->id, it->year, it->round, it->kind, story_text(it->title, it->year), story_text(it->body, it->year), unread, 0, {}, it->driver,
                               !it->to.empty() ? it->to : it->from});
         }
     }
@@ -3187,7 +3310,7 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
     }
 
     auto grid = ss::projected_grid(st, s);
-    for (const ss::Team &t : st.teams) {
+    for (const ss::Team &t : display_teams) {
         // a real season: a team that doesn't race this year or next (Cadillac before 2026) isn't shown
         if (g_real_career && t.seats[0].empty() && t.seats[1].empty() && grid[t.id][0].empty() && grid[t.id][1].empty())
             continue;
@@ -3254,7 +3377,7 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
         if (family.empty())
             return nullptr;
         const ss::Team *found = nullptr;
-        for (const ss::Team &t : st.teams)
+        for (const ss::Team &t : display_teams)
             if (t.active && t.family == family && (!found || (found->junior && !t.junior)))
                 found = &t;
         return found;
@@ -3288,6 +3411,7 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
             // 1.1.0 phase 6: a reserve driver, or a driver in a team's academy
             if (const ss::Team *rt = ss::reserve_team_of(st, d.id)) {
                 u.role = "reserve";
+                rt = team_of(rt->id);
                 u.role_code = rt->code;
                 u.role_col = rt->colour;
             } else if (const ss::Team *at = family_team(d.academy)) {
@@ -3305,7 +3429,7 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
         if (d.kind != "player" && !d.name.empty())
             u.name = d.name;
     };
-    for (const ss::Team &t : st.teams)
+    for (const ss::Team &t : display_teams)
         for (const std::string &who : t.seats)
             if (const ss::Driver *d = st.driver(who)) {
                 UiDriver u = ui_driver(*d);
@@ -3496,7 +3620,7 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
                 if (x.driver != id || x.stage == ss::Stage::collapsed)
                     continue;
                 int sg = stage_of(x.stage);
-                std::string line = (x.kind == "renewal" ? T("Renueva con ", "Renews with ") : T("Con ", "Linked with ")) + team_name_of(st, x.team) +
+                std::string line = (x.kind == "renewal" ? T("Renueva con ", "Renews with ") : T("Con ", "Linked with ")) + team_name(x.team) +
                                    " (" + (es ? stage_es[sg] : stage_en[sg]);
                 if (x.source >= 0 && x.stage != ss::Stage::official)
                     line += ", " + std::string(ss::text::outlet_name(x.source));
@@ -3543,7 +3667,7 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
             } else if (s.academies && d.team.empty()) {
                 if (const ss::Team *rt = ss::reserve_team_of(st, id)) {
                     c.role = "reserve";
-                    c.role_team = rt->name;
+                    c.role_team = team_name(rt->id);
                     c.role_until = rt->reserve_until;
                 } else if (const ss::Team *at = family_team(d.academy)) {
                     c.role = "academy";
@@ -3553,7 +3677,7 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
             o.cards.push_back(std::move(c));
         }
         // the teams' cards
-        for (const ss::Team &t : st.teams) {
+        for (const ss::Team &t : display_teams) {
             if (!t.active)
                 continue;
             UiTeamCard c;
@@ -3591,7 +3715,7 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
                 const ss::Team *owner = t.reserve == c.reserve_id ? &t : lead;
                 c.reserve_until = owner ? owner->reserve_until : 0;
                 if (owner && owner != &t)
-                    c.reserve_shared = owner->name;
+                    c.reserve_shared = team_name(owner->id);
             }
             for (const auto &[id, d] : st.drivers)
                 if (d.team.empty() && !d.retired && !st.shielded(id) && id != c.reserve_id &&
@@ -3614,10 +3738,10 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
                 if (x.team == t.id)
                     c.links.push_back(T("Entra: ", "In: ") + dname(x.driver) + " (" + (es ? stage_es[sg] : stage_en[sg]) + ")");
                 else if (d && d->team == t.id && !x.fake)
-                    c.links.push_back(T("Sale: ", "Out: ") + dname(x.driver) + T(" a ", " to ") + team_name_of(st, x.team) + " (" +
+                    c.links.push_back(T("Sale: ", "Out: ") + dname(x.driver) + T(" a ", " to ") + team_name(x.team) + " (" +
                                       (es ? stage_es[sg] : stage_en[sg]) + ")");
                 else if (d && d->team == t.id)
-                    c.links.push_back(T("Rumor: ", "Rumour: ") + dname(x.driver) + T(" a ", " to ") + team_name_of(st, x.team));
+                    c.links.push_back(T("Rumor: ", "Rumour: ") + dname(x.driver) + T(" a ", " to ") + team_name(x.team));
             }
             for (auto it = st.history.rbegin(); it != st.history.rend() && c.moves.size() < 8; ++it)
                 if ((it->to == t.id || it->from == t.id) && it->kind != "renewal")
@@ -3660,7 +3784,7 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
             c.now[1] = c.next[1] = st.own_mate.empty() ? std::string() : dname(st.own_mate);
             for (const ss::Deal &x : st.deals)
                 if (x.driver == st.own_mate && x.stage != ss::Stage::collapsed && !x.fake)
-                    c.links.push_back(T("Sale: ", "Out: ") + dname(x.driver) + T(" a ", " to ") + team_name_of(st, x.team));
+                    c.links.push_back(T("Sale: ", "Out: ") + dname(x.driver) + T(" a ", " to ") + team_name(x.team));
             for (const ss::State::Award &a : st.awards)
                 if (a.who == "#own")
                     c.awards.push_back(award_name(a.key) + " " + std::to_string(a.year));
@@ -3908,21 +4032,20 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
             if (m.year == st.year - 1 && (m.kind == "transfer" || m.kind == "promotion" || m.kind == "comeback") && o.cover_moves.size() < 10)
                 o.cover_moves.push_back(ui_move(m));
 
-    auto breaking = ss::take_breaking(g_state, 4);
+    auto breaking = o.waiting_year ? std::vector<ss::NewsItem>{} : ss::take_breaking(g_state, 4);
     // 1.1.4: only the new ones; what still waits on screen is carried over when the render thread takes this data
     for (UiAlert &a : new_alerts)
         o.alerts.push_back(std::move(a));
     while (o.alerts.size() > 3)
         o.alerts.pop_front();
     o.career = g_loaded;
-    // 1.1.3: until the first Team HQ tells the real year, a Progressive career's market is still the baseline's 2026
-    // (a player saw the 2026 teams and a team keen on him in a 2015 career): the panel waits, no other overlay shows
-    o.waiting_year = g_real_career && st.season_index < 0;
     o.enabled = headlines;
     o.effects = effects;
     o.version = ++g_ov_built;
     if (o.enabled)
         for (ss::NewsItem &n : breaking) {
+            n.title = story_text(n.title, n.year);
+            n.body = story_text(n.body, n.year);
             const ss::Driver *d = st.driver(n.driver);
             // a retiring driver's farewell gets its own card, deadline day its own strip
             if (n.kind == "farewell" && d) {
@@ -4862,6 +4985,8 @@ void frame_tick(double dt, void *)
         return;
     // quiet: taken every frame at Team HQ; on_hub() takes g_lock itself, and the news popup counts as a change below
     std::lock_guard lock(g_lock.quiet());
+    if (g_loaded && progressive_display.refresh)
+        update_overlay(settings());
     if ((g_round_poll -= dt) <= 0) {
         g_round_poll = 2.0;
         if (g_loaded)
@@ -5099,6 +5224,14 @@ SWOFTY_ON_LOAD
         career_ready();
         tm.mark("texts and panel");
     });
+    events::on<career::events::SeasonStart>().after([](const career::events::SeasonStart &start, const events::Context &ctx) {
+        std::lock_guard lock(g_lock.quiet());
+        observe_display_year(ctx, &start);
+    });
+    events::on("career.hub").after([](std::span<const std::byte>, const events::Context &ctx) {
+        std::lock_guard lock(g_lock.quiet());
+        observe_display_year(ctx);
+    });
     events::on<career::events::Saving>().before([](career::events::Saving &, const events::Context &) {
         std::lock_guard lock(g_lock.quiet()); // the game saving changes nothing in the market
         if (g_loaded && g_state.career.empty())
@@ -5126,6 +5259,7 @@ SWOFTY_ON_LOAD
         g_talent_ratings_year = 0;
         g_own_team_name.clear();
         g_real_grid_said.clear();
+        progressive_display = {};
         g_real_career = g_real_now = false;
         g_row_look.clear();
         g_last_seats.clear(); // 1.1.3: the next career never tells its year from these rows

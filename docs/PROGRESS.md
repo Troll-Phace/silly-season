@@ -19,3 +19,13 @@ The EA session shows the 2026 match before the career owner reported 2017 and ap
 - The staged whitespace check covers all five PC1 files. The project has no separately configured linter.
 
 PC1 is complete for review on the user-owned fork. The comparison is `codex/pc-baseline...codex/pc1`. Live verification of a compatibility fix belongs to a later phase.
+
+## EA year diagnostic
+
+`native\build.bat year-probe` builds the optional companion addon `local.silly-season-year-probe`. Its six event observers log the SDK career context and current slot. The season-start observer also logs the payload year and index. The probe keeps no previous slot or year. The compiled DLL passed a fake-core callback check for a fresh load, reload without another start event, absent context and a switch to another year with zero storage or seat writes. The packaged DLL matched the build output. On EA, both the existing 2017 career and the fresh 2017 career supplied 2017 at Team HQ. The fresh slot initially supplied zero. A different-year round trip still needs an EA observation. This diagnostic does not change the market or overlay.
+
+## Progressive display year
+
+The overlay reads the active Progressive slot's year from the loaded/HQ context or the season-start payload. A delayed report invalidates the display for the next HQ frame. Historical team slots resolve to the enabled season pack's effective team identity, including its localized name, badge code and menu color. When a historical identity is unavailable, the display uses the catalogue label and code with a neutral badge. Market initialization, persisted team records and GP accounting continue on their existing paths.
+
+The synthetic plugin tests exercise a 2017 display over a saved 2026 market, a late report, slot switching, team cards and banner text. The full simulation, grid, history and plugin suites passed. Host SVG previews using the installed 2017 season and Real companion metadata showed Force India (FOR, #F596C8) and Sauber (SAU, #0066B3) at 720p and 1080p in English and Spanish. The user confirmed the updated branding looked correct in-game on their existing 2017 EA save.
