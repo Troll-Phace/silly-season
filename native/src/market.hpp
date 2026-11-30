@@ -558,6 +558,7 @@ std::vector<std::pair<std::string, std::string>> name_overrides(const State &st)
 std::vector<RatingChange> talent_ratings(const State &st);
 
 std::string report_f2(const State &st, const Settings &s);
+std::vector<const Driver *> f2_prospects(const State &st);
 std::string report_staff(const State &st, const Settings &s);
 // a driver's teams over the years: "McLaren 2026-27, Williams 2028"
 std::string trajectory(const State &st, const std::string &driver);

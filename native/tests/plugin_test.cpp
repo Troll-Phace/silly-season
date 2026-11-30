@@ -2128,6 +2128,26 @@ void sprint_points(::fake::Game &g, const json::Value &baseline, bool api)
     end();
 }
 
+void f2_prospects_until_midseason(::fake::Game &g, const json::Value &baseline)
+{
+    begin("F2 prospects until the first simulated standings");
+    Career c(g, baseline, "f1_career_2026", "f1_career_2026.driver_career:{f2-prospects}", "oscar_piastri");
+    g.rounds = 16;
+    c.load();
+    c.enter_hub();
+    g.frames(2.5);
+    check(g_ov.f2_prospects && !g_ov.f2.empty() && g_state.f2_table.empty() &&
+          std::is_sorted(g_ov.f2.begin(), g_ov.f2.end(), [](const UiDriver &a, const UiDriver &b) { return a.potential > b.potential; }),
+          "the opening field is sorted by potential before any results");
+    for (int i = 0; i < 7; ++i) c.weekend(false);
+    check(g_ov.f2_prospects && g_ov.round == 7 && g_ov.rounds == 16, "prospects remain through round seven");
+    c.weekend(false);
+    check(!g_ov.f2_prospects && !g_ov.f2.empty() && g_ov.f2.front().id == g_state.f2_table.front(),
+          "round eight shows the simulated standings");
+    c.unload();
+    end();
+}
+
 void shared_standings_stat(::fake::Game &g, const json::Value &baseline)
 {
     begin("a created driver and a rival share a stat id on different constructors");
@@ -2700,6 +2720,7 @@ int main(int argc, char **argv)
     continue_keeps_slot(g, baseline);
     standings_from_the_launcher(g);
     sprint_points(g, baseline, true);
+    f2_prospects_until_midseason(g, baseline);
     sprint_points(g, baseline, false);
     shared_standings_stat(g, baseline);
     championship_team_changes(g, baseline);

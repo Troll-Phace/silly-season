@@ -2950,6 +2950,7 @@ struct OverlayData {
     std::vector<UiTeam> grid;  // next season, projected or final
     std::vector<UiTeam> teams; // this season, with their technical directors
     std::vector<UiDriver> drivers, free_agents, f2;
+    bool f2_prospects = false;
     // the player
     bool has_player = false;
     std::string player_team, player_code, teammate;
@@ -3347,6 +3348,11 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
         if (const ss::Driver *d = st.driver(id))
             if (o.f2.size() < 22)
                 o.f2.push_back(ui_driver(*d));
+    if (st.f2_table.empty()) {
+        o.f2_prospects = true;
+        for (const ss::Driver *d : ss::f2_prospects(st))
+            o.f2.push_back(ui_driver(*d));
+    }
 
     if (!st.player.empty() && !g_own_team_name.empty() && !team_of(st.player_team)) {
         o.has_player = true;

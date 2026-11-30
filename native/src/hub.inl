@@ -3397,15 +3397,25 @@ float page_f2(const Ctx &c, float y0)
     const OverlayData &d = g_ov;
     float k = c.k, y = y0;
     if (d.f2.empty())
-        return empty_state(c, y0, ui::Icon::f2, c.T("La F2 todavía no ha arrancado", "F2 hasn't started yet"),
-                           c.T("La clasificación aparece después de la primera carrera.", "The standings show after the first race."));
-    char head[64];
-    std::snprintf(head, sizeof head, "%s %d", c.T("CLASIFICACIÓN DE F2", "F2 STANDINGS"), d.year);
-    y += section_title(c, c.area.x, y, head, c.T("la cantera de la F1", "F1's waiting room"));
+        return empty_state(c, y0, ui::Icon::f2, c.T("Sin pilotos de F2", "No F2 prospects"),
+                           c.T("No hay pilotos elegibles en esta temporada.", "No eligible drivers this season."));
+    char head[64], note[96];
+    const char *title = d.f2_prospects ? c.T("PROMESAS DE F2", "F2 PROSPECTS") : c.T("CLASIFICACIÓN DE F2", "F2 STANDINGS");
+    std::snprintf(head, sizeof head, "%s %d", title, d.year);
+    const char *subtitle = c.T("la cantera de la F1", "F1's waiting room");
+    if (d.f2_prospects) {
+        subtitle = c.T("Por potencial", "By potential");
+        int halfway = (d.rounds + 1) / 2;
+        if (!d.real && d.round < halfway) {
+            std::snprintf(note, sizeof note, c.T("Por potencial · Primera clasificación tras la ronda %d", "By potential · First standings after round %d"), halfway);
+            subtitle = note;
+        }
+    }
+    y += section_title(c, c.area.x, y, head, subtitle);
     const uint32_t medals[3] = {ui::kGold, 0xC7C7CCFF, 0xD08B4CFF};
     size_t first_row = 0;
     // the podium: second, first, third
-    if (d.f2.size() >= 3) {
+    if (!d.f2_prospects && d.f2.size() >= 3) {
         float ph = 250 * k, pw = 250 * k, gap = 18 * k, cx = c.area.x + c.area.w / 2;
         if (c.visible(y, ph)) {
             Reveal r(c);
@@ -3449,12 +3459,14 @@ float page_f2(const Ctx &c, float y0)
             Reveal r(c, 10);
             ui::card(c.p, c.area.x, y, c.area.w, h, k, c.hover(c.area.x, y, c.area.w, h), 0x64D2FFFF);
             pick_mark(c, c.area.x, y, c.area.w, h, picked);
-            bool podium = pos <= 3;
-            uint32_t medal = podium ? medals[pos - 1] : 0x2A2D3AFF;
-            ov::circle(c.p, c.area.x + 32 * k, y + h / 2, 15 * k, medal);
-            ov::text(c.p, c.area.x + 32 * k, y + h / 2, ui::ts(15 * k, podium ? 0x111111FF : ui::kText, ov::align::center | ov::align::middle),
-                     std::to_string(pos));
-            ov::text(c.p, c.area.x + 66 * k, y + h / 2, ui::ts(18 * k, ui::kText, ov::align::left | ov::align::middle), u.name);
+            if (!d.f2_prospects) {
+                bool podium = pos <= 3;
+                uint32_t medal = podium ? medals[pos - 1] : 0x2A2D3AFF;
+                ov::circle(c.p, c.area.x + 32 * k, y + h / 2, 15 * k, medal);
+                ov::text(c.p, c.area.x + 32 * k, y + h / 2, ui::ts(15 * k, podium ? 0x111111FF : ui::kText, ov::align::center | ov::align::middle),
+                         std::to_string(pos));
+            }
+            ov::text(c.p, c.area.x + (d.f2_prospects ? 22 : 66) * k, y + h / 2, ui::ts(18 * k, ui::kText, ov::align::left | ov::align::middle), u.name);
             char age[16];
             std::snprintf(age, sizeof age, "%d %s", u.age, c.T("años", "y/o"));
             ov::text(c.p, c.area.x + 430 * k, y + h / 2, ui::ts(15 * k, ui::kText2, ov::align::left | ov::align::middle), age);

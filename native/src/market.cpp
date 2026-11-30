@@ -2248,12 +2248,17 @@ void start_feud(Driver &a, Driver &b)
 
 // the F2 field: young drivers off the grid. The season's order is seeded, so the mid-season leader is
 // usually the champion
+static bool f2_eligible(const State &st, const Driver &d)
+{
+    return d.team.empty() && !d.retired && d.kind == "f2" && d.age(st.year) <= 27 && !st.shielded(d.id);
+}
+
 void f2_update(State &st, const Settings &s, Rng &r, int round, bool final)
 {
     Rng luck(mix(st.seed, 0xf2f2ull ^ static_cast<uint64_t>(st.year)));
     std::vector<std::pair<float, std::string>> field;
     for (const auto &[id, d] : st.drivers) {
-        if (!d.team.empty() || d.retired || d.kind != "f2" || d.age(st.year) > 27 || st.shielded(d.id))
+        if (!f2_eligible(st, d))
             continue;
         float score = d.overall() * 0.7f + d.potential() * 0.2f + static_cast<float>(luck.normal() * 3.0);
         if (final)
@@ -5178,16 +5183,22 @@ std::vector<RatingChange> talent_ratings(const State &st)
     return out;
 }
 
+std::vector<const Driver *> f2_prospects(const State &st)
+{
+    std::vector<const Driver *> field;
+    for (const auto &[id, d] : st.drivers)
+        if (f2_eligible(st, d))
+            field.push_back(&d);
+    std::stable_sort(field.begin(), field.end(), [](const Driver *a, const Driver *b) { return a->potential() > b->potential(); });
+    return field;
+}
+
 std::string report_f2(const State &st, const Settings &s)
 {
     std::string out = text::h_f2(L(s), st.year) + "\n";
     if (st.f2_table.empty()) {
         // before half distance: the field by level
-        std::vector<const Driver *> field;
-        for (const auto &[id, d] : st.drivers)
-            if (d.team.empty() && !d.retired && d.kind == "f2" && d.age(st.year) <= 27)
-                field.push_back(&d);
-        std::sort(field.begin(), field.end(), [](const Driver *a, const Driver *b) { return a->potential() > b->potential(); });
+        auto field = f2_prospects(st);
         for (size_t i = 0; i < field.size() && i < 12; ++i) {
             char line[160];
             std::snprintf(line, sizeof line, "- %s (%d)%s  %.0f / %.0f\n", field[i]->name.c_str(), field[i]->age(st.year),
