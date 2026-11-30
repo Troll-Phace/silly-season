@@ -100,7 +100,10 @@ bool load_real_data()
                     look(l["stat_id"], id);
         }
     for (const auto &[ytext, season] : *g_real["seasons"].if_object()) {
-        int year = std::atoi(ytext.c_str());
+        int year = 0;
+        const auto result = std::from_chars(ytext.data(), ytext.data() + ytext.size(), year);
+        if (result.ec != std::errc{} || result.ptr != ytext.data() + ytext.size() || std::to_string(year) != ytext)
+            continue;
         g_real_first = g_real_first ? std::min(g_real_first, year) : year;
         g_real_last = std::max(g_real_last, year);
         if (const json::Array *teams = season["teams"].if_array())
@@ -118,6 +121,574 @@ bool load_real_data()
     }
     log("[silly-season] history: %d to %d, %zu driver look(s) and %zu driver stat id(s) known", g_real_first, g_real_last,
         g_real_look_ids.size(), g_real_stats.size());
+    return true;
+}
+
+namespace progressive_lineup {
+
+using Seat = std::pair<int, int>; // one-based catalogue slot, zero-based seat
+
+struct Driver {
+    std::string_view id;
+    uint32_t look;
+
+    bool operator==(const Driver &) const = default;
+};
+
+using Grid = std::map<Seat, Driver>;
+using Pool = std::map<std::string_view, const json::Value *>;
+
+struct Change {
+    Seat seat;
+    std::string_view out;
+    Driver in;
+    int at;
+    int until; // zero for a permanent change
+    bool stand_in;
+};
+
+bool integer(const json::Value &value, int low, int high)
+{
+    return value.is_int() && value.as_int() >= low && value.as_int() <= high;
+}
+
+bool valid_stat(int64_t stat)
+{
+    return stat >= 0 && stat <= UINT16_MAX && stat != (rows::kNoKey >> 16);
+}
+
+std::optional<Driver> driver(const json::Value &row, const char *field, const Pool &pool)
+{
+    const auto id = row[field].as_string();
+    const json::Value &look = row["look"]["stat_id"];
+    if (!pool.count(id) || !look.is_int() || !valid_stat(look.as_int()))
+        return {};
+    return Driver{id, static_cast<uint32_t>(look.as_int())};
+}
+
+bool unique_drivers(const Grid &grid)
+{
+    std::set<std::string_view> drivers;
+    std::set<uint32_t> looks;
+    for (const auto &[seat, driver] : grid)
+        if (!drivers.insert(driver.id).second || !looks.insert(driver.look).second)
+            return false;
+    return true;
+}
+
+std::vector<uint8_t> live_tracks(int round, int rounds)
+{
+    // Existing guarded championship reader, using the SDK's experimental
+    // Season weekend list and Weekend::track_stat_id (game/career.hpp).
+    const uintptr_t season = game_data::current_season();
+    if (!season)
+        return {};
+    const uintptr_t begin = game_data::ptr(season + 0x288), end = game_data::ptr(season + 0x290);
+    if (game_data::count(begin, end, sizeof(uintptr_t), 64) != static_cast<size_t>(rounds))
+        return {};
+    uint32_t current = 0;
+    if (!rows::copy(&current, season + 0x2a0, sizeof current) || current >= static_cast<uint32_t>(rounds))
+        return {};
+
+    std::set<uintptr_t> weekends;
+    std::vector<uint8_t> tracks;
+    for (int at = 0; at < rounds; ++at) {
+        const uintptr_t weekend = game_data::ptr(begin + at * sizeof(uintptr_t));
+        uint8_t live = 0;
+        if (!weekend || !weekends.insert(weekend).second || !rows::copy(&live, weekend + 0x278, sizeof live) || live == UINT8_MAX)
+            return {};
+        // HQ can still report the just-completed weekend. Only consult its progress
+        // when the SDK already reports the following weekend and the cursor lags.
+        if (static_cast<uint32_t>(at) == current && round != at + 1) {
+            uint32_t progress = 0;
+            if (round != at + 2 || !rows::copy(&progress, weekend + 0x23c, sizeof progress) || !progress)
+                return {};
+        }
+        tracks.push_back(live);
+    }
+    return tracks;
+}
+
+uint8_t canonical_track(uint8_t actual)
+{
+    // The provider maps these alternate track layouts before matching a race.
+    static const std::map<uint8_t, uint8_t> aliases{
+        {21, 3}, {22, 7}, {23, 15}, {24, 13}, {25, 17}, {34, 0}, {35, 3},
+        {36, 13}, {37, 27}, {38, 30}, {39, 7}, {40, 17}, {41, 26},
+    };
+    const auto it = aliases.find(actual);
+    return it == aliases.end() ? actual : it->second;
+}
+
+int scaled_round(int position, int live_rounds, int historical_rounds)
+{
+    return (2 * position * live_rounds + historical_rounds) / (2 * historical_rounds);
+}
+
+// Progressive 0.8.12 matches the first occurrence of a historical circuit
+// close to the proportional round. Round 1 always applies at round 1.
+int mapped_round(int historical, const json::Array &calendar, const std::vector<uint8_t> &tracks)
+{
+    const int historical_rounds = static_cast<int>(calendar.size());
+    const int rounds = static_cast<int>(tracks.size());
+    if (historical == 1)
+        return 1;
+    if (historical > historical_rounds)
+        return rounds + 1;
+    const int scaled = std::clamp(scaled_round(historical, rounds, historical_rounds), 1, rounds);
+    const auto &track = calendar[historical - 1]["track"];
+    if (track.is_int()) {
+        const auto same = std::find_if(tracks.begin(), tracks.end(), [&](uint8_t actual) {
+            return canonical_track(actual) == track.as_int();
+        });
+        if (same != tracks.end()) {
+            const int ordinal = 1 + static_cast<int>(same - tracks.begin());
+            const int distance = std::abs(ordinal * historical_rounds - rounds * historical);
+            if (distance <= std::max(3, (rounds + 3) / 4) * historical_rounds)
+                return ordinal;
+        }
+    }
+    return scaled;
+}
+
+bool apply_changes(const std::map<int, std::vector<Change>> &starts, int round, Grid &grid)
+{
+    // Returns happen first. Apply swaps together before checking that each
+    // driver occupies one seat.
+    std::map<int, Grid> returns;
+    std::set<Seat> temporary;
+    for (int at = 1; at <= round; ++at) {
+        const auto back = returns.find(at);
+        const auto next = starts.find(at);
+        if (back != returns.end())
+            for (const auto &[seat, driver] : back->second) {
+                grid.at(seat) = driver;
+                temporary.erase(seat);
+            }
+        if (next != starts.end()) {
+            std::set<Seat> changed;
+            for (const Change &change : next->second) {
+                Driver &driver = grid.at(change.seat);
+                if (driver.id != change.out || temporary.count(change.seat) || !changed.insert(change.seat).second)
+                    return false;
+                if (change.until) {
+                    returns[change.until].emplace(change.seat, driver);
+                    temporary.insert(change.seat);
+                }
+                driver = change.in;
+            }
+        }
+        if ((back != returns.end() || next != starts.end()) && !unique_drivers(grid))
+            return false;
+    }
+    return true;
+}
+
+struct Reservations {
+    std::set<std::pair<std::string, int>> seats;
+    std::set<std::string> drivers;
+};
+
+bool round_grid(const json::Array &changes, const json::Array &calendar, int round, int calendar_round, int rounds,
+                const Pool &pool, Grid &grid, Reservations *reserved = nullptr)
+{
+    const int historical_rounds = static_cast<int>(calendar.size());
+    if (historical_rounds < 1 || historical_rounds > 64)
+        return false;
+    for (int at = 1; at <= historical_rounds; ++at) {
+        const json::Value &race = calendar[at - 1];
+        const json::Value *track = race.find("track");
+        if (!integer(race["round"], at, at) || !track || (!track->is_null() && !integer(*track, 0, UINT8_MAX - 1)))
+            return false;
+    }
+    const auto tracks = live_tracks(calendar_round, rounds);
+    if (tracks.empty())
+        return false;
+    std::map<int, std::vector<Change>> historical;
+    for (const json::Value &row : changes) {
+        if (!integer(row["round"], 1, historical_rounds) ||
+            !integer(row["real_round_count"], historical_rounds, historical_rounds) ||
+            !integer(row["slot"], 1, 12) || !integer(row["seat"], 0, 1))
+            return false;
+        const int at = static_cast<int>(row["round"].as_int());
+        const Seat seat{static_cast<int>(row["slot"].as_int()), static_cast<int>(row["seat"].as_int())};
+        const auto out = row["out"].as_string();
+        const auto in = driver(row, "in", pool);
+        const auto kind = row["kind"].as_string();
+        if (!grid.count(seat) || !pool.count(out) || !in || in->id == out ||
+            (kind != "stand_in" && kind != "replace" && kind != "move"))
+            return false;
+        int until = 0;
+        if (row.contains("until_round")) {
+            if (kind == "replace" || !integer(row["until_round"], at + 1, historical_rounds + 1))
+                return false;
+            until = static_cast<int>(row["until_round"].as_int());
+        } else if (kind == "stand_in") {
+            return false;
+        }
+        if (row.contains("permanent") && (!row["permanent"].is_bool() || row["permanent"].as_bool() != (until == 0)))
+            return false;
+        if ((row.contains("track") && row["track"] != calendar[at - 1]["track"]) ||
+            (until > 0 && until <= historical_rounds && row.contains("until_track") &&
+             row["until_track"] != calendar[until - 1]["track"]))
+            return false;
+        historical[at].push_back({seat, out, *in, at, until, kind == "stand_in"});
+    }
+    Grid original = grid;
+    if (!apply_changes(historical, historical_rounds, original))
+        return false;
+
+    std::map<int, std::vector<Change>> starts;
+    int previous_start = 1;
+    for (const auto &[historical_start, same_round] : historical) {
+        const int at = std::max(previous_start, mapped_round(historical_start, calendar, tracks));
+        for (Change change : same_round) {
+            if (change.until) {
+                const int duration = change.until - change.at;
+                int back = mapped_round(change.until, calendar, tracks);
+                if (back <= at)
+                    back = at + std::clamp(scaled_round(duration, rounds, historical_rounds), 1, duration);
+                if (change.stand_in)
+                    back = std::min(back, at + duration);
+                if (at < rounds)
+                    back = std::min(back, rounds);
+                change.until = std::max(back, at + 1);
+            }
+            if (reserved && (at >= round || change.until >= round)) {
+                reserved->seats.emplace(g_real_slots.at(change.seat.first), change.seat.second);
+                reserved->drivers.emplace(change.out);
+                reserved->drivers.emplace(change.in.id);
+            }
+            starts[at].push_back(change);
+        }
+        previous_start = at;
+    }
+    return apply_changes(starts, round, grid);
+}
+
+std::optional<uint32_t> driver_stat(std::string_view id, const json::Value &row)
+{
+    const json::Value &stat = row["stat_id"];
+    if (stat.is_int())
+        return valid_stat(stat.as_int()) ? std::optional<uint32_t>(static_cast<uint32_t>(stat.as_int())) : std::nullopt;
+    const SwoftyCareerOps *ops = career::ops();
+    const auto ref = row["ref"].as_string();
+    const size_t slash = ref.rfind('/');
+    if (!stat.is_null() || !ops || !ops->driver_stat || slash == std::string_view::npos || ref.substr(slash + 1) != id)
+        return {};
+    uint32_t live = 0, owned = 0;
+    const std::string label = "game/" + std::string(id);
+    const bool by_label = ops->driver_stat(label.c_str(), &live) == SWOFTY_ASSET_OK;
+    const bool by_owner = ops->driver_stat(std::string(ref).c_str(), &owned) == SWOFTY_ASSET_OK;
+    if ((!by_label && !by_owner) || (by_label && by_owner && live != owned))
+        return {};
+    const uint32_t resolved = by_label ? live : owned;
+    return valid_stat(resolved) ? std::optional<uint32_t>(resolved) : std::nullopt;
+}
+
+bool core_player_matches(const RealSeat &seat)
+{
+    career::State player{};
+    return valid_stat(seat.driver) && career::state(&player) == career::Result::ok && player.loaded &&
+           player.has_player && player.mode == SWOFTY_CAREER_DRIVER && player.player_driver == seat.driver_key &&
+           player.player_team == (seat.team << 16);
+}
+
+// Validate the identity of each entrant independently of where history predicted they would race.
+// The caller separately establishes the effective weekend from its own participant list.
+bool live_seats(const std::vector<RealSeat> &seats, const Grid &opening, const Pool &pool,
+                const std::map<int, uint32_t> &teams, const json::Value &season)
+{
+    std::set<std::pair<uint32_t, int>> available;
+    std::map<std::string_view, std::set<uint32_t>> season_looks;
+    for (const auto &[position, driver] : opening) {
+        available.emplace(teams.at(position.first), position.second);
+        season_looks[driver.id].insert(driver.look);
+    }
+    if (const auto *changes = season["changes"].if_array()) {
+        for (const auto &change : *changes) {
+            const auto incoming = driver(change, "in", pool);
+            if (!incoming) return false;
+            season_looks[incoming->id].insert(incoming->look);
+        }
+    }
+
+    std::set<uint32_t> driver_keys;
+    std::set<std::string> named_drivers;
+    int humans = 0;
+    for (const auto &seat : seats) {
+        if (!available.erase({seat.team, seat.seat}) || !valid_stat(seat.driver) ||
+            !driver_keys.insert(seat.driver_key).second)
+            return false;
+        if (seat.human) {
+            if (!core_player_matches(seat)) return false;
+            ++humans;
+            if (seat.driver_key == ((seat.driver << 16) | 1u)) continue;
+        }
+        if (seat.driver_key != (seat.driver << 16) || !valid_stat(seat.look)) return false;
+        std::string id = known_driver(seat.driver);
+        if (id.empty()) id = db_label(seat.driver);
+        if (id.empty() || !named_drivers.insert(id).second) return false;
+        const auto entry = pool.find(id);
+        if (entry != pool.end()) {
+            if (driver_stat(id, *entry->second) != seat.driver) return false;
+            const auto looks = season_looks.find(id);
+            if (looks != season_looks.end()) {
+                if (!looks->second.count(seat.look)) return false;
+            } else {
+                const auto &fallback = (*entry->second)["default_look"]["stat_id"];
+                const auto mapped = g_real_look_ids.find(seat.look);
+                if ((!fallback.is_int() || fallback.as_int() != seat.look) &&
+                    (mapped == g_real_look_ids.end() || mapped->second != id)) return false;
+            }
+        } else {
+            // Additional registered entrants can be promoted by another addon.
+            // A known historical driver's appearance cannot establish a different identity.
+            const auto mapped = g_real_look_ids.find(seat.look);
+            if (db_label(seat.driver) != id || (mapped != g_real_look_ids.end() && mapped->second != id))
+                return false;
+        }
+    }
+    return humans == 1 && available.empty();
+}
+
+} // namespace progressive_lineup
+
+bool progressive_catalogue_valid()
+{
+    using progressive_lineup::integer;
+    const json::Value &catalogue = g_real;
+    const auto *years = catalogue["years"].if_array();
+    const auto *seasons = catalogue["seasons"].if_object();
+    if (!integer(catalogue["schema_version"], 1, 1) || catalogue["data_group"].as_string() != kRealGroup ||
+        !years || years->empty() || !seasons || seasons->size() != years->size())
+        return false;
+    int previous = 0;
+    for (const auto &year : *years) {
+        if (!integer(year, 1950, 2100))
+            return false;
+        const int current = static_cast<int>(year.as_int());
+        if ((previous && current != previous + 1) || !catalogue["seasons"][std::to_string(current)].is_object())
+            return false;
+        previous = current;
+    }
+    return years->front().as_int() == g_real_first && previous == g_real_last;
+}
+
+enum class HistoricalGridSource { catalogue, saved_market, live_participants, reservations };
+
+bool check_progressive_grid(int year, int round, int rounds, const std::vector<RealSeat> &seats,
+                            HistoricalGridSource source, int calendar_round, progressive_lineup::Reservations *reserved = nullptr)
+{
+    using namespace progressive_lineup;
+    const json::Value &catalogue = g_real;
+    if (!progressive_catalogue_valid() ||
+        (source != HistoricalGridSource::live_participants && (round < 1 || rounds < round || rounds > 64)))
+        return false;
+    const json::Value &season = catalogue["seasons"][std::to_string(year)];
+    const auto *teams = season["teams"].if_array();
+    const auto *slots = catalogue["slots"].if_array();
+    const auto *people = catalogue["pool"].if_array();
+    if (!teams || !slots || !people)
+        return false;
+
+    Pool pool;
+    std::set<int64_t> pool_stats;
+    for (const json::Value &row : *people) {
+        const auto id = row["driver"].as_string();
+        const auto &stat = row["stat_id"];
+        if (id.empty() || !pool.emplace(id, &row).second ||
+            (stat.is_int() && (!valid_stat(stat.as_int()) || !pool_stats.insert(stat.as_int()).second)) ||
+            (!stat.is_int() && (!stat.is_null() || row["ref"].as_string().empty())))
+            return false;
+    }
+
+    std::map<int, uint32_t> team_stats;
+    std::set<uint32_t> stats;
+    std::set<std::string_view> labels;
+    const SwoftyCareerOps *ops = career::ops();
+    for (const json::Value &slot : *slots) {
+        const auto &stat = slot["team_stat_id"];
+        const auto label = slot["team"].as_string();
+        if (!integer(slot["slot"], 1, 12) || !stat.is_int() || !valid_stat(stat.as_int()) || label.empty())
+            return false;
+        const int position = static_cast<int>(slot["slot"].as_int());
+        const auto known = g_real_slots.find(position);
+        const ss::Team *team = g_state.team(label);
+        if (known == g_real_slots.end() || known->second != label || !team || team->optional)
+            return false;
+        uint32_t expected_stat = static_cast<uint32_t>(team->stat), live_stat = 0;
+        if (ops && ops->version >= 7 && ops->team_stat &&
+            ops->team_stat(("game/" + std::string(label)).c_str(), &live_stat) == SWOFTY_ASSET_OK)
+            expected_stat = live_stat;
+        if (expected_stat != static_cast<uint32_t>(stat.as_int()) || !labels.insert(label).second ||
+            !stats.insert(expected_stat).second || !team_stats.emplace(position, expected_stat).second)
+            return false;
+    }
+
+    Grid grid;
+    std::set<int> seen_slots;
+    for (const json::Value &team : *teams) {
+        if (!integer(team["slot"], 1, 12))
+            return false;
+        const int slot = static_cast<int>(team["slot"].as_int());
+        const auto *drivers = team["drivers"].if_array();
+        const auto kind = team["kind"].as_string();
+        if (!team_stats.count(slot) || !seen_slots.insert(slot).second || !drivers)
+            return false;
+        if (kind == "filler" && drivers->empty())
+            continue;
+        if (kind != "real" || drivers->size() != 2)
+            return false;
+        for (const json::Value &row : *drivers) {
+            const auto expected = driver(row, "driver", pool);
+            if (!expected || !integer(row["position"], 0, 1) ||
+                !grid.emplace(Seat{slot, static_cast<int>(row["position"].as_int())}, *expected).second)
+                return false;
+        }
+    }
+    if (seen_slots.size() != team_stats.size() || grid.size() < 16 ||
+        (source != HistoricalGridSource::reservations && grid.size() != seats.size()) || !unique_drivers(grid))
+        return false;
+
+    if (source == HistoricalGridSource::live_participants)
+        return live_seats(seats, grid, pool, team_stats, season);
+
+    const auto *changes = season["changes"].if_array();
+    if (!changes && (season.contains("changes") || year != g_real_last))
+        return false;
+    bool player_seat_changed = false;
+    if (changes && !changes->empty()) {
+        const auto *calendar = season["calendar"].if_array();
+        const Grid base = grid;
+        if (!calendar || !round_grid(*changes, *calendar, round, calendar_round ? calendar_round : round, rounds, pool, grid, reserved))
+            return false;
+        // Progressive can fit the field around the player. A scheduled change
+        // must not explain the player's own identity or placement.
+        for (const RealSeat &seat : seats) {
+            if (!seat.human)
+                continue;
+            const auto team = std::find_if(team_stats.begin(), team_stats.end(), [&](const auto &slot) {
+                return slot.second == seat.team;
+            });
+            if (team == team_stats.end())
+                return false;
+            const Seat position{team->first, seat.seat};
+            if (!base.count(position))
+                return false;
+            player_seat_changed = base.at(position) != grid.at(position);
+        }
+    }
+
+    if (source == HistoricalGridSource::reservations) return true;
+
+    std::map<std::pair<uint32_t, int>, std::pair<uint32_t, uint32_t>> expected;
+    std::map<uint32_t, std::string_view> driver_ids;
+    for (const auto &[seat, occupant] : grid) {
+        const json::Value &person = *pool.at(occupant.id);
+        const auto stat = driver_stat(occupant.id, person);
+        if (!stat || (!person["stat_id"].is_int() && pool_stats.count(*stat)) || !driver_ids.emplace(*stat, occupant.id).second)
+            return false;
+        expected.emplace(std::pair{team_stats.at(seat.first), seat.second}, std::pair{*stat, occupant.look});
+    }
+
+    int humans = 0;
+    for (const RealSeat &seat : seats) {
+        const auto it = expected.find({seat.team, seat.seat});
+        if (it == expected.end())
+            return false;
+        const bool custom = seat.human && seat.driver_key == ((seat.driver << 16) | 1u);
+        if (seat.human && (custom || player_seat_changed)) {
+            // A scheduled replacement or a shared stat cannot identify the player by itself.
+            if (!core_player_matches(seat))
+                return false;
+        }
+        if (source == HistoricalGridSource::saved_market) {
+            // The next lineup has already been verified. Its player must still
+            // occupy the same seat in the saved grid for the completed race.
+            const ss::Team *team = g_state.team(team_by_stat(seat.team));
+            const auto expected_id = custom ? std::string_view("player") : driver_ids.at(it->second.first);
+            const ss::Driver *driver = g_state.driver(expected_id);
+            if (!team || !driver || team->seats[seat.seat] != expected_id || driver->team != team->id ||
+                (seat.human && g_state.player != expected_id))
+                return false;
+        } else if (!custom) {
+            if (it->second != std::pair{seat.driver, seat.look} || seat.driver_key != (seat.driver << 16) ||
+                known_driver(seat.driver) != driver_ids.at(seat.driver))
+                return false;
+        }
+        humans += seat.human;
+        expected.erase(it);
+    }
+    return humans == 1;
+}
+
+bool progressive_lineup_matches(int year, int round, int rounds, const std::vector<RealSeat> &seats,
+                               bool compare_market_grid = false, int calendar_round = 0)
+{
+    return check_progressive_grid(year, round, rounds, seats, compare_market_grid ? HistoricalGridSource::saved_market
+                                                                                : HistoricalGridSource::catalogue,
+                                  calendar_round);
+}
+
+bool progressive_live_lineup_valid(int year, const std::vector<RealSeat> &seats)
+{
+    return check_progressive_grid(year, 0, 0, seats, HistoricalGridSource::live_participants, 0);
+}
+
+// On a first visit to an already-divergent save, confirm the year through the
+// vehicles as well as the owner report and the independent weekend participants.
+bool progressive_era_vehicles_match(int year, const std::vector<RealSeat> &seats)
+{
+    const auto &season = std::as_const(g_real)["seasons"][std::to_string(year)];
+    const auto *teams = season["teams"].if_array();
+    if (!teams || seats.empty()) return false;
+    const Registry<json::Value> registry("vehicle");
+    std::map<std::string, std::map<std::string, int64_t>> by_source;
+    std::map<std::string, uint32_t> by_team;
+    for (const auto &team : *teams) {
+        if (team["kind"].as_string() == "filler") continue;
+        const auto slot = g_real_slots.find(static_cast<int>(team["slot"].as_int(-1)));
+        if (slot == g_real_slots.end()) return false;
+        const auto &vehicle = team["vehicle"];
+        int64_t stat = vehicle["stat_id"].as_int(-1);
+        if (!vehicle["stat_id"].is_int()) {
+            const std::string source(vehicle["source"].as_string()), label(vehicle["label"].as_string());
+            if (source.empty() || label.empty()) return false;
+            auto [it, inserted] = by_source.try_emplace(source);
+            if (inserted) {
+                for (const auto &ref : registry.all(source + "/")) {
+                    const auto record = registry.get(ref);
+                    const auto id = registry.stat_id(ref);
+                    if (!record || !id) continue;
+                    const std::string name((*record)["label"].as_string());
+                    if (!name.empty() && !it->second.emplace(name, *id).second) return false;
+                }
+            }
+            const auto match = it->second.find(label);
+            if (match == it->second.end()) return false;
+            stat = match->second;
+        }
+        if (!progressive_lineup::valid_stat(stat) ||
+            !by_team.emplace(slot->second, static_cast<uint32_t>(stat)).second) return false;
+    }
+    return std::all_of(seats.begin(), seats.end(), [&](const RealSeat &seat) {
+        const auto team = by_team.find(team_by_stat(seat.team));
+        return team != by_team.end() && seat.vehicle == (team->second << 16);
+    });
+}
+
+// A transfer must leave both the occupied seat and the named drivers available for
+// upcoming scripted moves, including the return half of a temporary substitution.
+bool historical_transfer_exclusions(int year, int effective_round, int calendar_round, int rounds,
+                                    std::set<std::pair<std::string, int>> &seats, std::set<std::string> &drivers)
+{
+    progressive_lineup::Reservations reserved;
+    if (!check_progressive_grid(year, effective_round, rounds, {}, HistoricalGridSource::reservations,
+                                calendar_round, &reserved))
+        return false;
+    seats = std::move(reserved.seats);
+    drivers = std::move(reserved.drivers);
     return true;
 }
 
@@ -284,7 +855,6 @@ void start_real_season(int year, int rounds)
     ss::RealSeason next = has_next ? real_season_of(year + 1) : ss::RealSeason{};
     ss::RealContext ctx = real_context(now, has_next ? &next : nullptr);
     ss::real_season(g_state, now, has_next ? &next : nullptr, ctx);
-    g_real_now = g_state.real;
     log("[silly-season] history: %d, %zu real move(s) to tell before %d, %zu mid-season change(s)%s", year, g_state.real_moves.size(),
         year + 1, g_state.real_changes.size(), has_next ? "" : "; from here on the market is Silly Season's own");
 }

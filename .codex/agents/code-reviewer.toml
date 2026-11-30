@@ -1,5 +1,7 @@
 name = "code-reviewer"
 description = "Bounded independent phase close review."
+model = "gpt-6.2-astra"
+model_reasoning_effort = "low"
 sandbox_mode = "read-only"
 developer_instructions = """Review assigned diff against phase criteria and test evidence. Report blocking correctness, data loss, compatibility, and regression defects with file references; do not edit."""
 
