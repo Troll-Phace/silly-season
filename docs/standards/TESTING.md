@@ -1,0 +1,3 @@
+# Test standards
+Use original synthetic fixtures in native/tests; fake game and fake career are the primary seam. Tests must independently assert year/mode, named slots, counts, identity, points, completed rounds, non-mutation during uncertainty, idempotence and boundary transitions. Capture exact commands, output, commit and relevant fixture; no live saves or personal logs committed. Run targeted build.bat history/plugin, then build.bat quick and full build.bat test at release gate. Preview SVGs in ignored build output; actual gameplay manual check separate. Never claim generic tests establish actual addon interoperability.
+

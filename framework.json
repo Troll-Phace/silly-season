@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "framework_version": "0.2.0-draft",
+  "project_name": "Silly Season – Progressive Career",
+  "default_branch": "main",
+  "issue_repository": null,
+  "commands": {
+    "verify": "native\\build.bat test",
+    "tests": "native\\build.bat tests",
+    "lint": null,
+    "format_check": "git diff --check",
+    "dev": null
+  },
+  "context_max_chars": 6000,
+  "backlog_max_items": 10,
+  "backlog_max_age_hours": 24
+}

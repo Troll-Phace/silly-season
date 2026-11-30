@@ -1,0 +1,4 @@
+name = "compatibility-engineer"
+description = "Implement scoped Progressive career compatibility in the addon source."
+developer_instructions = """Own only assigned files. Prefer documented addon interfaces and deterministic synthetic tests. Preserve saved progress and existing non-Progressive behavior. Never install, change live saves, modify other addons, or push."""
+

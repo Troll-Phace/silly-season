@@ -8,3 +8,6 @@ native/*.obj
 native/*.pdb
 *.swoftyaddon
 __pycache__/
+
+# Local Codex runtime data
+.agent-runtime/

@@ -1,0 +1,28 @@
+{
+  "hooks": {
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "command": "python -X utf8 scripts/framework/runtime.py session-end",
+            "type": "command",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "python -X utf8 scripts/framework/runtime.py context",
+            "statusMessage": "Loading phase context",
+            "type": "command",
+            "timeout": 5
+          }
+        ],
+        "matcher": "startup|resume|compact|clear"
+      }
+    ]
+  }
+}

@@ -1,0 +1,3 @@
+# Native overlay visual contract
+Preserve existing broadcast-style hierarchy, typography, spacing, animation and bilingual labels. Season-specific team names/codes/colors should derive from one validated display identity keyed by stable slot and season, reused by all relevant cards, standings, grid, banners, news and reports. Do not imply use of authentic logo assets unless the existing supported interface supplies them; the existing badges are generated code/color. Verify 2017 Force India and Sauber vs 2026 mappings, contrast, truncation at 1280×720/1920×1080 and English/Spanish. Use existing SVG previews; actual F7 smoke remains a distinct manual gate. Figma/Base UI are not required for native layout fixes.
+
