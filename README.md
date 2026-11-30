@@ -119,6 +119,8 @@ The news comes to you without opening any menu:
 
 ### History mode: Progressive Career on the Swofty Seasons
 
+In the fork's `branding.1` build, F7 and team banners use Progressive's reported year and the enabled season pack's team identities. This worked on an existing 2017 EA save, even though Silly Season had previously saved its market as 2026. The display update requires no migration. An affected save can still run ordinary market logic until market initialization and recovery are fixed.
+
 Progressive Career moves through the real seasons from 2010 to 2026 and puts each year's real line-up on the grid.
 In its careers Silly Season tells that story instead of writing its own:
 

@@ -1,5 +1,16 @@
 # Batch PC: Progressive Career compatibility
-All phases are sequential; user approves implementation and separately approves any live install or save migration. Each phase uses a local branch/checkpoint; no upstream publication. Planner refines exact interfaces before code edits. Current plan grounded in the last Codex session and source, not a claim of implementation.
+The market work proceeds through PC2, PC3 and PC5. The 2017 display work from PC4 was delivered independently after EA verification of the reported year. Live installs and save migration require separate user approval.
+
+| Phase | Current disposition |
+| --- | --- |
+| PC1 | Research and synthetic reproduction complete. The owner supplies the year. A verifiable lineup-completion signal remains open. |
+| PC2 | Market implementation blocked. Establish readiness for the active slot, season index and round on both fresh load and resume. |
+| PC3 | Deferred until PC2. Design and test migration against isolated copies before considering a live save. |
+| PC4 | 2017 F7 and banner branding delivered in fork PR #2. Broader era, slot-switch and post-history coverage remains. |
+| PC5 | Pending multi-season progression and final-year market handoff tests. |
+| PC6 | Branding package verified and existing 2017 EA display confirmed. Full market compatibility acceptance remains open. |
+
+The tasks below preserve the batch's original scope. [Verification and merge history](PROGRESS.md)
 
 ## PC1 — Reproduce and establish authoritative input (research + fixtures)
 - PC1.1 (compatibility): inspect native/src/history.inl, plugin.cpp HQ lifecycle, data/years.json schema and documented Progressive/Swofty integration surfaces. Record source/version, career identity, season index, year, readiness semantics, event ordering. Confirm or refute default-grid then historical-grid race. No game changes, no undocumented memory probing.
@@ -22,7 +33,7 @@ All phases are sequential; user approves implementation and separately approves 
 - PC4.1: inspect RealSeason, Team and existing data/years schema; define season-specific name/code/color mapping for stable slot IDs in history.inl and market.hpp/.cpp. Use validated available era metadata; if color not supplied, use an attributed local map or explicit neutral fallback, not 2026 masquerading as historical.
 - PC4.2: audit hub.inl, overlays.inl and report/text consumers for consistent mapped identity; preserve stable internal IDs, localization and existing layout. Do not redesign or add logo assets.
 - PC4.3: update native/tests/history_test.cpp and overlay_preview.cpp with original era fixtures and verify English/Spanish at 720p/1080p. Test 2017 Force India/Sauber and later renamed teams, unknown slots and post-history behavior.
-- Acceptance: historical names/codes/colors consistent across validated views, baseline modern mode unchanged, preview images reviewed, no layout regression. Run history/plugin plus preview and quick. Actual F7 check deferred to PC6.
+- Acceptance: historical names/codes/colors consistent across validated views, baseline modern mode unchanged, preview images reviewed, no layout regression. Run history/plugin plus preview and quick. The user confirmed the existing 2017 EA display. A different-year EA slot round trip and post-history branding still need verification.
 
 ## PC5 — Multi-year progression and compatibility regression
 - PC5.1: integrate year transition, midseason changes and calendar length; test historical → historical and final historical → normal market once, including a skipped/unsupported year, reopened save, multiple career IDs and user-created driver stat-ID collision.

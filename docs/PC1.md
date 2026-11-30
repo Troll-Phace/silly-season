@@ -1,5 +1,7 @@
 # PC1: Progressive's year and lineup readiness
 
+The observations and baseline fixture below describe PC1 at `0c766f0`. The subsequent display fix reads the reported year and applies historical branding in the overlay. The market-readiness decision still applies. [Current ledger](PROGRESS.md)
+
 ## Decision
 
 **The career owner is authoritative for the year. The inspected contracts do not establish when its lineup has finished applying.** PC2 must keep an unresolved career pending until it can verify that second condition. Neither a convincing match to a historical grid nor a fixed delay supplies the missing guarantee. A legitimate final-year handoff and an early stock grid can look identical.

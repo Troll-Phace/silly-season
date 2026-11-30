@@ -1,6 +1,12 @@
 # Active batch: Progressive Career compatibility
 
-Phase: PC1
+Phase: PC2
+Status: Market readiness is blocked. PC1 research is complete and the 2017 display fix is merged.
+Next action: Review the expanded parent PR, then establish how a consumer can verify the active lineup on fresh load and resume before changing market initialization.
+
+## Fork integration on November 30, 2026
+
+[PR #2](https://github.com/Troll-Phace/silly-season/pull/2) merged feature commit `278b92f` into `codex/pc1` as `32df1a7`. [PR #1](https://github.com/Troll-Phace/silly-season/pull/1) remains open from that branch into `codex/pc-baseline`. Its diff now includes the display fix and diagnostic alongside the original PC1 investigation. The fork's `main` remains at `1c36be1`.
 
 The default-grid race is reproduced on the product baseline `7645765`, which includes the sprint standings and F2 prospects changes. The fork comparison branch `codex/pc-baseline` at `9d987cc` adds the project harness. PC1 changes only test code and the investigation records.
 
@@ -18,7 +24,7 @@ The EA session shows the 2026 match before the career owner reported 2017 and ap
 - `native\build.bat test` returned 0 and printed `all checks passed`, `all grid checks passed`, `all history checks passed` and `all plugin checks passed`. The focused characterization also passed with LOCALAPPDATA pointed at an empty location.
 - The staged whitespace check covers all five PC1 files. The project has no separately configured linter.
 
-PC1 is complete for review on the user-owned fork. The comparison is `codex/pc-baseline...codex/pc1`. Live verification of a compatibility fix belongs to a later phase.
+These checks were recorded for the PC1 research checkpoint at `0c766f0`. The later EA check below covers the display fix.
 
 ## EA year diagnostic
 
