@@ -856,7 +856,7 @@ bool draw_cover(ov::Paint *p, const ov::Input &in)
     ovl::backdrop(p, W, H, k, 1, 0xE1060030);
     // the year, huge and outlined, sliding in
     char year[8];
-    std::snprintf(year, sizeof year, "%d", d.cover_pending);
+    std::snprintf(year, sizeof year, "%d", d.display_year + (d.cover_pending - d.year));
     float ya = ui::ease_out((t - 0.1f) / 0.8f);
     ov::TextStyle ys = ui::ts(260 * k, 0xFFFFFF22, ov::align::left | ov::align::top, 8 * k);
     ys.outline = 0xE10600C0;
@@ -949,7 +949,7 @@ bool draw_reveal(ov::Paint *p, const ov::Input &in)
     ov::OpacityScope fade(p, a * (1 - out));
     ovl::backdrop(p, W, H, k, 1, 0xE106002C);
     char title[48];
-    std::snprintf(title, sizeof title, "%s %d", d.es ? "LA PARRILLA" : "THE GRID", d.year + 1);
+    std::snprintf(title, sizeof title, "%s %d", d.es ? "LA PARRILLA" : "THE GRID", d.display_year + 1);
     float ta = ui::ease_out((t - 0.2f) / 0.6f);
     ov::text(p, W / 2, H * 0.06f + (1 - ta) * 20 * k, ui::lifted(ui::ts(58 * k, ui::alpha(0xFFFFFFFF, ta), ov::align::center | ov::align::top, 4 * k), k, 0xE1060080),
              title);

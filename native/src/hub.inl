@@ -2900,7 +2900,7 @@ float page_deals(const Ctx &c, float y0)
     const OverlayData &d = g_ov;
     float k = c.k, y = y0;
     char head[64], note[48];
-    std::snprintf(head, sizeof head, "%s %d", c.T("FIRMADOS PARA", "SIGNED FOR"), d.year + 1);
+    std::snprintf(head, sizeof head, "%s %d", c.T("FIRMADOS PARA", "SIGNED FOR"), d.display_year + 1);
     std::snprintf(note, sizeof note, "%d %s", static_cast<int>(d.deals.size()),
                   d.deals.size() == 1 ? c.T("contrato", "contract") : c.T("contratos", "contracts"));
     y += section_title(c, c.area.x, y, head, d.deals.empty() ? std::string_view{} : std::string_view(note));
@@ -2950,7 +2950,7 @@ float page_deals(const Ctx &c, float y0)
         y += ((d.deals.size() + 1) / 2) * (h + gap);
     }
     y += 20 * k;
-    std::snprintf(head, sizeof head, "%s %d", c.T("MOVIMIENTOS DE", "MOVES OF"), d.year);
+    std::snprintf(head, sizeof head, "%s %d", c.T("MOVIMIENTOS DE", "MOVES OF"), d.display_year);
     y += section_title(c, c.area.x, y, head);
     if (d.moves_year.empty())
         y += empty_note(c, c.area.x, y, 0, ui::Icon::history, c.T("Ningún cambio esta temporada.", "No changes this season."));
@@ -2965,7 +2965,7 @@ float page_grid(const Ctx &c, float y0)
     float k = c.k, y = y0;
     char head[64];
     std::snprintf(head, sizeof head, "%s %d", d.finalised ? c.T("PARRILLA DEFINITIVA", "FINAL GRID") : c.T("PARRILLA PREVISTA", "PROJECTED GRID"),
-                  d.year + 1);
+                  d.display_year + 1);
     y += section_title(c, c.area.x, y, head,
                        d.finalised ? (d.grid_reveal ? c.T("R: repetir la presentación", "R: replay the reveal") : "")
                                    : c.T("con los fichajes de hoy", "with today's deals"));
@@ -3401,7 +3401,7 @@ float page_f2(const Ctx &c, float y0)
                            c.T("No hay pilotos elegibles en esta temporada.", "No eligible drivers this season."));
     char head[64], note[96];
     const char *title = d.f2_prospects ? c.T("PROMESAS DE F2", "F2 PROSPECTS") : c.T("CLASIFICACIÓN DE F2", "F2 STANDINGS");
-    std::snprintf(head, sizeof head, "%s %d", title, d.year);
+    std::snprintf(head, sizeof head, "%s %d", title, d.display_year);
     const char *subtitle = c.T("la cantera de la F1", "F1's waiting room");
     if (d.f2_prospects) {
         subtitle = c.T("Por potencial", "By potential");
@@ -3492,7 +3492,7 @@ float page_scout(const Ctx &c, float y0)
                                "The list fills once drivers are available for next season."));
     char head[64];
     std::snprintf(head, sizeof head, "%s %d", d.scout_own ? c.T("TU SEGUNDO ASIENTO EN", "YOUR SECOND SEAT IN") : c.T("A QUIÉN SIGUE TU EQUIPO PARA", "YOUR TEAM'S RADAR FOR"),
-                  d.year + 1);
+                  d.display_year + 1);
     y += section_title(c, c.area.x, y, head,
                        d.scout_own ? c.T("tú decides a quién fichas en My Team", "you sign them yourself in My Team")
                                    : c.T("según el plan del equipo", "by the team's plan"));
@@ -4061,7 +4061,7 @@ float draw_header_compact(ov::Paint *p, const OverlayData &d, float px, float py
     if (d.waiting_year)
         std::snprintf(season, sizeof season, "%s", "\xE2\x80\x94");
     else
-        std::snprintf(season, sizeof season, "%d", d.year);
+        std::snprintf(season, sizeof season, "%d", d.display_year);
     ov::TextStyle ys = ui::lifted(ui::ts(30 * k, ui::kText, ov::align::right | ov::align::middle, 1.2f * k), k);
     ov::text(p, rx, py + hh / 2 - 2 * k, ys, season);
     float x = rx - std::max(ui::text_w(p, ys, season), 64 * k) - 18 * k;

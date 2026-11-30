@@ -1,6 +1,7 @@
 @echo off
 rem Builds Silly Season with MSVC (Visual Studio 2022 or later, "Desktop development with C++").
 rem   build.bat                  -> native\silly_season.dll (same as "build.bat dll")
+rem   build.bat year-probe       -> standalone read-only diagnostic package in dist (requires Python)
 rem   build.bat test [n]         -> the DLL, then runs sim_test, grid_test, history_test and plugin_test (n: extra
 rem                              sim_test argument)
 rem   build.bat quick            -> the same with sim_test's careers 3 seasons long: the quick loop while working
@@ -47,6 +48,7 @@ set ENGINE_OBJ=build\market.obj build\text.obj build\names.obj
 
 set "WHAT=%~1"
 if "%WHAT%"=="" set "WHAT=dll"
+if /i "%WHAT%"=="year-probe" goto yearprobe
 if /i "%WHAT%"=="preview" goto preview
 if /i "%WHAT%"=="bench" goto bench
 if /i "%WHAT%"=="benchexe" goto benchexe
@@ -107,6 +109,12 @@ for %%t in (%TESTS%) do (
     )
 )
 endlocal
+exit /b 0
+
+:yearprobe
+cl %FLAGS% /LD diagnostics\year_probe.cpp /Fe:build\year_probe.dll /link /NOLOGO /NOIMPLIB || exit /b 1
+if not exist ..\dist mkdir ..\dist
+python -c "from zipfile import ZipFile, ZIP_DEFLATED; z=ZipFile('../dist/local.silly-season-year-probe.swoftyaddon','w',ZIP_DEFLATED); z.write('diagnostics/swofty.json','swofty.json'); z.write('build/year_probe.dll','native/year_probe.dll'); z.write('../LICENSE','LICENSE'); z.close()" || exit /b 1
 exit /b 0
 
 :preview

@@ -418,11 +418,12 @@ struct Game {
     }
 
     void set_mode(swofty::events::Mode m) { ctx["mode"] = swofty::to_json(m); }
-    void set_career(const std::string &id, const std::string &group)
+    void set_career(const std::string &id, const std::string &group, int year = 0)
     {
         swofty::events::CareerView v;
         v.id = id;
-        v.data_group = group; // the rest comes empty from the core (year and round 0)
+        v.data_group = group;
+        v.year = year;
         ctx["career"] = swofty::to_json(v);
     }
     void no_career() { ctx.erase("career"); }
