@@ -320,6 +320,7 @@ struct State {
     // History mode: a career whose line-ups follow the real seasons (Progressive Career on the Swofty Seasons).
     // The market doesn't plan next season's grid: the real one is told through the season, move by move.
     bool real = false;
+    int verified_handoff_year = 0; // final catalogue lineup independently verified for this market
     struct RealMove {
         std::string driver, from, to, kind; // transfer, promotion, comeback, retirement, left
         int until = 0;                      // the new contract's last season, from the data

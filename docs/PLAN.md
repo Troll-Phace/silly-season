@@ -4,8 +4,8 @@ The market work proceeds through PC2, PC3 and PC5. The 2017 display work from PC
 | Phase | Current disposition |
 | --- | --- |
 | PC1 | Research and synthetic reproduction complete. The owner supplies the year. A verifiable lineup-completion signal remains open. |
-| PC2 | Market implementation blocked. Establish readiness for the active slot, season index and round on both fresh load and resume. |
-| PC3 | Deferred until PC2. Design and test migration against isolated copies before considering a live save. |
+| PC2 | Implemented locally. Fresh and resumed synthetic careers exercise full-lineup verification before market activity. |
+| PC3 | Ready for separate planning. Design and test reconciliation on isolated fixtures before considering a live save. |
 | PC4 | 2017 F7 and banner branding delivered in fork PR #2. Broader era, slot-switch and post-history coverage remains. |
 | PC5 | Pending multi-season progression and final-year market handoff tests. |
 | PC6 | Branding package verified and existing 2017 EA display confirmed. Full market compatibility acceptance remains open. |
@@ -17,11 +17,11 @@ The tasks below preserve the batch's original scope. [Verification and merge his
 - PC1.2 (tests): construct original synthetic 2026-like initial grid followed by confirmed 2017 fixture using native/tests/fake_game.hpp, fake_career.hpp, plugin_test.cpp. Capture before/after states, save metadata, market mode; fixture should demonstrate the bug on baseline. Include ambiguous/reordered/partial/missing data and career switching.
 - Acceptance: documented readiness source (or explicit blocked decision), isolated reproducible failing test and inventory of serialization, branding and market effects. Existing sprint/F2 checks remain green. No production logic edits. Deliver evidence in docs/PROGRESS.md and a local checkpoint.
 
-## PC2 — Reliable year detection and readiness lifecycle
-- PC2.1: implement a pure validated readiness result (unknown/waiting/confirmed) in history.inl and appropriate market declarations; bind year to career+season index, handle missing/invalid/duplicate inputs, no default year fallback for Progressive.
-- PC2.2: integrate plugin.cpp HQ lifecycle, gate initialization and market advancement until confirmed, repeat safely, refresh on career/season change. Confirmed year at final dataset boundary is not equivalent to an earlier stale default grid. If PC1 has no trusted source, leave this blocked rather than guess.
-- PC2.3: test engineer adds independent delayed, partial, ambiguous and same-event repeat scenarios in plugin_test.cpp. Existing normal career initialization unaffected. 
-- Acceptance: synthetic first default grid cannot persist wrong year or trigger market actions; later confirmed 2017 initializes once; invalid/missing signal remains pending, non-Progressive and prior standings tests pass. Run native\build.bat plugin and history; quick at close.
+## PC2 — Independently verify the active lineup
+
+1. **PC2.1 · Expected lineup.** Read the target catalogue for the owner-reported year. Resolve each active team's two seats and their expected drivers for this weekend, including stand-ins, returns and moves. Require a unique, complete match to freshly read rows. A custom driver, team choice, calendar or identity that cannot be reconstructed from read-only inputs keeps the market pending.
+2. **PC2.2 · Market lifecycle.** Bind verification to the exact loaded slot, entity, season index, year and weekend. Verify before synchronizing or advancing the market. Retry at idle Team HQ, including a reload that missed season start. Protect both save copies while pending. A legacy market whose year or mode conflicts with the report goes to PC3. A verified final-year handoff can continue to run its ordinary market.
+3. **PC2.3 · Acceptance.** Exercise a temporary stock grid, late 2017 rows, a same-slot round-three reload with Giovinazzi at Sauber, then Wehrlein's return. Check missing, duplicate and displaced seats, unresolved player identity, repeated HQ and slot switching. Verify zero persistent changes while pending and one initialization or advance after correction. Run the focused plugin, history and full quick suites, then independent review.
 
 ## PC3 — Preserve and reconcile existing misidentified careers
 - PC3.1: map save serialization/state in market.hpp/.cpp and plugin.cpp; design a narrow versioned or explicit idempotent reconciliation for proven Progressive mismatch. Specify untouched fields: career ID, completed rounds, points (incl sprint), player identity, results/history, settings. Identify irreversible prior market side effects; defer ambiguous cases and report rather than silently reset.

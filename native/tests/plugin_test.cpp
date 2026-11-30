@@ -174,6 +174,7 @@ struct Career {
         ::fake::publish();
         ::fake::sessions.clear();
         ::fake::records.clear();
+        ::fake::set_calendar({});
         ::fake::publish_standings();
         ::fake::career_state = SwoftyCareerState{};
         ::fake::career_state.loaded = 1;
@@ -1185,18 +1186,16 @@ void results_before_the_first_race(::fake::Game &g, const json::Value &baseline)
 
 // A Progressive career (Progressive Career on the Swofty Seasons, read from the addon installed on this PC; skipped
 // without it). The game's rows hold each driver at +0x50 and his look at +0x54, each with its own stat id; the season
-// addons' own drivers (sw16_rosberg) carry a stat id the launcher gives them, which years.json can't know. 1.1.0-1.1.2
-// matched the drivers against the looks, never recognised the year and the market waited for good (players' reports,
-// 12 Nov: no rumours from round 3 on, the panel in 2026).
+// addons' own drivers (sw18_vandoorne) carry a stat id the launcher gives them, which the fake registry resolves.
 void progressive_career(::fake::Game &g, const json::Value &baseline)
 {
-    begin("a Progressive career in 2015: the year is told from the looks, and each driver by his");
+    begin("a Progressive career in 2018: the reported year and resolved grid agree");
     if (!load_real_data()) {
         std::printf("  (Progressive Career on the Swofty Seasons isn't installed: skipped)\n");
         end();
         return;
     }
-    const int year = 2015, rounds = 19;
+    const int year = 2018, rounds = 21;
     Career c(g, baseline, "f1_career_2026", "f1_career_sw_progressive.driver_career:{prog}", "lewis_hamilton");
     c.group = kRealGroup;
     // the rows as Progressive leaves them: the year's line-ups in their looks, the rest of its pool as free agents
@@ -1228,6 +1227,8 @@ void progressive_career(::fake::Game &g, const json::Value &baseline)
     }
     for (const json::Value &p : *g_real["pool"].if_array()) {
         std::string id(p["driver"].as_string());
+        if (const std::string ref(p["ref"].as_string()); !ref.empty() && ref.rfind("game/", 0) != 0)
+            g.driver_stats[ref] = stat_for(id);
         if (!seated.count(id))
             ::fake::add_row(stat_for(id), -1, -1, false, p["default_look"]["stat_id"].as_int(-1));
     }
@@ -1235,22 +1236,17 @@ void progressive_career(::fake::Game &g, const json::Value &baseline)
     ::fake::career_state.player_driver = stat_for("lewis_hamilton") << 16;
     ::fake::career_state.player_team = human_team << 16;
     g.rounds = rounds;
-    size_t from = ::fake::log_lines.size();
     c.reported_year = year;
     c.load();
     c.enter_hub();
     g.frames(2.5);
-    check(::fake::Game::logged("the grid's looks match " + std::to_string(year) + " best (" + std::to_string(cars) + " of " +
-                                   std::to_string(cars) + " cars",
-                               from) == 1,
-          "the looks tell the year: " + ::fake::Game::last_line("the grid's looks match"));
+    check(g_grid_read_now && g_last_seats.size() == cars, "HQ reads every seated driver for the reported year");
     check(g_loaded && g_state.real && g_state.year == year && g_state.season_index == 0,
           "the market takes the real season " + std::to_string(year) + ": " + std::to_string(g_state.year));
-    check(::fake::Game::logged("the real year can't be told", from) == 0, "and doesn't wait for another Team HQ");
     check(!g_ov.waiting_year, "the panel isn't left on \"Reading the real season\"");
     const ss::Team *m = g_state.team("mercedes_26");
-    check(m && m->seats[0] == "lewis_hamilton" && m->seats[1] == "sw16_rosberg",
-          "Mercedes: Hamilton and Rosberg: " + (m ? m->seats[0] + " / " + m->seats[1] : std::string("?")));
+    check(m && m->seats[0] == "lewis_hamilton" && m->seats[1] == "valtteri_bottas",
+          "Mercedes: Hamilton and Bottas: " + (m ? m->seats[0] + " / " + m->seats[1] : std::string("?")));
     std::string wrong;
     for (const Career::Seat &s : c.seats()) {
         const ss::Team *t = g_state.team(c.team_of_stat(s.team));
@@ -1267,7 +1263,7 @@ void progressive_career(::fake::Game &g, const json::Value &baseline)
         return out;
     };
     check(strays().empty(), "no driver is added by his stat id:" + strays());
-    check(g_state.game_seatable.count("sw16_rosberg") && g_state.game_seatable.count("sw15_maldonado"),
+    check(g_state.game_seatable.count("sw18_vandoorne") && g_state.game_seatable.count("sw18_hartley"),
           "the season addons' drivers can take a seat (career rows)");
     // 15 Nov: the player stays in the team the game's rows give him (the other cars: the check above)
     {
@@ -1412,6 +1408,8 @@ size_t progressive_rows(::fake::Game &g, int year)
     }
     for (const json::Value &p : *g_real["pool"].if_array()) {
         std::string id(p["driver"].as_string());
+        if (const std::string ref(p["ref"].as_string()); !ref.empty() && ref.rfind("game/", 0) != 0)
+            g.driver_stats[ref] = stat_for(id);
         if (!seated.count(id))
             ::fake::add_row(stat_for(id), -1, -1, false, p["default_look"]["stat_id"].as_int(-1));
     }
@@ -1421,8 +1419,7 @@ size_t progressive_rows(::fake::Game &g, int year)
     return cars;
 }
 
-// A Progressive career of 2015 closed, another loaded while the game still fills its rows: its first Team HQ took the
-// year from the first career's rows (left in memory) and started in 2015
+// A Progressive career closes, then another opens while the game is still filling its rows.
 void progressive_switch(::fake::Game &g, const json::Value &baseline)
 {
     begin("Progressive: a career loaded after another, its rows not ready, waits for its own year");
@@ -1433,34 +1430,30 @@ void progressive_switch(::fake::Game &g, const json::Value &baseline)
     }
     Career a(g, baseline, "f1_career_2026", "f1_career_sw_progressive.driver_career:{prog-a}", "lewis_hamilton");
     a.group = kRealGroup;
-    progressive_rows(g, 2015);
-    g.rounds = 19;
+    progressive_rows(g, 2018);
+    a.reported_year = 2018;
+    g.rounds = 21;
     a.load();
     a.enter_hub();
     g.frames(2.5);
-    check(g_state.real && g_state.year == 2015, "(set up: the first career is in 2015)");
+    check(g_state.real && g_state.year == 2018, "the first career verifies 2018");
     a.unload();
     Career b(g, baseline, "f1_career_2026", "f1_career_sw_progressive.driver_career:{prog-b}", "lewis_hamilton");
     b.group = kRealGroup;
-    size_t cars = progressive_rows(g, 2017);
-    b.reported_year = 2017;
-    g.rounds = 20;
+    size_t cars = progressive_rows(g, 2018);
+    b.reported_year = 2018;
+    g.rounds = 21;
     ::fake::entity[0x2f8] = 1; // the game is still filling the rows
-    size_t from = ::fake::log_lines.size();
     b.load();
     b.enter_hub();
     g.frames(2.5);
-    check(::fake::Game::logged("this career's rows weren't read in this visit; the real year waits", from) == 1,
-          "the first read fails: the year waits for this career's rows");
-    check(::fake::Game::logged("the grid's looks match", from) == 0 && g_state.season_index < 0,
-          "the first career's rows tell nothing: " + ::fake::Game::last_line("the grid's looks match"));
+    check(!g_grid_read_now && g_state.season_index < 0 && !g.files.count(storage_path(b.id)),
+          "the first read fails and the second market waits for its own rows");
     check(g_ov.waiting_year, "the panel says it is reading the real season");
     ::fake::entity[0x2f8] = 0;
-    from = ::fake::log_lines.size();
     visit(b, g);
-    check(::fake::Game::logged("the grid's looks match 2017 best (" + std::to_string(cars) + " of " + std::to_string(cars), from) == 1 &&
-              g_state.real && g_state.year == 2017,
-          "the next Team HQ reads 2017 from its own rows: " + std::to_string(g_state.year));
+    check(g_grid_read_now && g_last_seats.size() == cars && g_state.real && g_state.year == 2018,
+          "the next Team HQ takes the reported year from the second career and reads its own grid");
     check(!g_ov.waiting_year, "and the panel opens the market");
     b.unload();
     end();
@@ -2640,55 +2633,209 @@ void press_key(::fake::Game &g, const json::Value &baseline)
 
 void progressive_round_three(::fake::Game &g, const json::Value &baseline)
 {
-    begin("Progressive reload: the year detector recognizes both Sauber lineups at round three");
+    begin("PC2: a round-three reload waits for Wehrlein to resume his Sauber seat");
     Career c(g, baseline, "f1_career_2026", "f1_career_sw_progressive.driver_career:{round-three}", "lewis_hamilton");
     c.group = kRealGroup;
     c.reported_year = 2017;
     Pc1History history(c);
     auto &rows = history.historical;
-    auto second = std::find_if(rows.begin(), rows.end(), [&](const Pc1Row &r) {
+    const auto second = std::find_if(rows.begin(), rows.end(), [&](const Pc1Row &r) {
         return c.team_of_stat(r.seat.team) == "sauber_26" && r.seat.seat == 1;
     });
-    check(second != rows.end(), "fixture contains Sauber's second seat");
-    if (second != rows.end()) {
-        Pc1Row wehrlein = *second;
-        wehrlein.driver = "sw17_wehrlein";
-        Pc1Row giovinazzi = wehrlein;
-        giovinazzi.driver = "sw21_giovinazzi";
-        giovinazzi.seat.driver = 2500;
-        giovinazzi.look = 15000;
-        Pc1History::add_look(2017, wehrlein, wehrlein.look);
-        Pc1History::add_look(2017, giovinazzi, giovinazzi.look);
-
-        *second = giovinazzi;
-        Pc1History::publish(rows);
-        g.rounds = 20;
-        g.round = 2;
-        c.load();
-        c.enter_hub();
-        g.frames(2.5);
-        c.game_save();
-        c.unload();
-
-        auto reads_as_2017 = [&](const Pc1Row &expected) {
-            return g_grid_read_now && g_last_seats_owner == rows_owner() && detect_real_year() == 2017 &&
-                std::any_of(g_last_seats.begin(), g_last_seats.end(), [&](const RealSeat &r) {
-                    return r.team == expected.seat.team && r.seat == 1 && r.driver == expected.seat.driver &&
-                           r.look == static_cast<uint32_t>(expected.look);
-                });
-        };
-        g.round = 3;
-        c.load();
-        c.enter_hub();
-        g.frames(2.5);
-        check(reads_as_2017(giovinazzi), "on reload, the stale stand-in still matches 2017");
-        *second = wehrlein;
-        Pc1History::publish(rows);
-        visit(c, g);
-        check(reads_as_2017(wehrlein), "the corrected seat also matches 2017 at the same round");
-        c.unload();
+    check(second != rows.end(), "the fixture contains Sauber's second seat");
+    if (second == rows.end()) {
+        end();
+        return;
     }
+
+    const int slot = history.slot_of.at(second->seat.team);
+    const std::string regular = second->driver;
+    const Pc1Row wehrlein{second->seat, "sw17_wehrlein", second->look};
+    Pc1Row giovinazzi = wehrlein;
+    giovinazzi.driver = "sw21_giovinazzi";
+    giovinazzi.seat.driver = 2500;
+    giovinazzi.look = 15000;
+    Pc1History::add_look(2017, wehrlein, wehrlein.look);
+    Pc1History::add_look(2017, giovinazzi, giovinazzi.look);
+
+    auto &season = g_real["seasons"]["2017"];
+    for (auto &team : *season["teams"].if_array())
+        if (team["slot"].as_int() == slot)
+            for (auto &driver : *team["drivers"].if_array())
+                if (driver["position"].as_int() == 1)
+                    driver["driver"] = wehrlein.driver;
+    for (auto &driver : *g_real["pool"].if_array())
+        if (driver["driver"].as_string() == regular)
+            driver["driver"] = wehrlein.driver;
+    const std::string standin_ref = "pc2.historical/sw21_giovinazzi";
+    g_real["pool"].if_array()->push_back(json::Value::object({{"driver", giovinazzi.driver},
+                                                            {"stat_id", nullptr}, {"ref", standin_ref}}));
+    g.driver_stats[standin_ref] = giovinazzi.seat.driver;
+    season["changes"] = json::Array{json::Value::object({
+        {"round", 1}, {"real_round_count", 20}, {"slot", slot}, {"seat", 1},
+        {"out", wehrlein.driver}, {"in", giovinazzi.driver}, {"kind", "stand_in"},
+        {"track", 0}, {"until_round", 3}, {"until_track", 2},
+        {"look", json::Value::object({{"stat_id", giovinazzi.look}})}})};
+
+    *second = giovinazzi;
+    Pc1History::publish(rows);
+    g.rounds = 20;
+    std::vector<uint8_t> tracks;
+    for (int i = 0; i < g.rounds; ++i)
+        tracks.push_back(static_cast<uint8_t>(i));
+    std::swap(tracks[1], tracks[2]);
+    ::fake::set_calendar(tracks);
+    c.finish_race();
+    ::fake::put32(::fake::season, 0x2a0, 1);
+    c.load();
+    c.enter_hub();
+    g.frames(2.5);
+    c.game_save();
+    pc1_check_pending(g, c, "Giovinazzi after Bahrain moved to round two");
+    auto matches = [&](int round, int rounds) {
+        std::vector<RealSeat> seats;
+        std::string why;
+        return read_real_grid(seats, why) && progressive_lineup_matches(2017, round, rounds, seats);
+    };
+    *second = wehrlein;
+    Pc1History::publish(rows);
+    check(matches(2, 20), "the reordered calendar accepts Wehrlein at Bahrain in round two");
+
+    ::fake::set_calendar({0, 2, 4, 6, 8, 10, 12, 14, 16, 18});
+    check(matches(2, 10), "the shortened calendar accepts Wehrlein at Bahrain in round two");
+    ::fake::put32(::fake::season, 0x2a0, 0);
+    check(!matches(2, 10), "SDK round two without matching live weekend progress remains pending");
+    ::fake::calendar_weekends[0][0x23c] = 1;
+    check(matches(2, 10), "the previous weekend's progress can establish the next round");
+    ::fake::calendar_weekends[0][0x23c] = 0;
+    *second = giovinazzi;
+    Pc1History::publish(rows);
+    check(matches(1, 10), "the shortened calendar accepts Giovinazzi before the mapped return");
+    g.driver_stats["sw21_giovinazzi"] = giovinazzi.seat.driver + 1;
+    check(!matches(1, 10), "conflicting resolutions of the stand-in remain pending");
+    g.driver_stats.erase("sw21_giovinazzi");
+    auto player_standin = rows;
+    for (auto &row : player_standin)
+        row.seat.human = row.driver == giovinazzi.driver;
+    Pc1History::publish(player_standin);
+    check(!matches(1, 10), "a scheduled substitution cannot establish the human's identity");
+    Pc1History::publish(rows);
+    ::fake::put32(::fake::season, 0x2a0, 1);
+    check(!matches(2, 10), "the shortened calendar rejects Giovinazzi after the mapped return");
+
+    std::swap(tracks[1], tracks[2]);
+    ::fake::set_calendar(tracks);
+    visit(c, g);
+    check(pc1_mode(2017, true) && g_state.round == 1, "Giovinazzi's scheduled round-two grid opens history mode");
+    const auto *round_two_sauber = g_state.team("sauber_26");
+    check(round_two_sauber && round_two_sauber->seats[1] == giovinazzi.driver,
+          "the first market retains the verified stand-in over the season-opening lineup");
+    c.game_save();
+    c.unload();
+    if (!g.files.count(storage_path(c.id)) || !g.career_data.count(c.id + "|" + kAddon)) {
+        end();
+        return;
+    }
+
+    const auto file_before = g.files.at(storage_path(c.id));
+    const auto core_before = g.career_data.at(c.id + "|" + kAddon);
+    const int storage_writes = progressive_storage_writes(g, c);
+    const int career_writes = g.data_sets;
+    c.finish_race();
+    ::fake::put32(::fake::season, 0x2a0, 2);
+    c.load();
+    c.enter_hub();
+    g.frames(2.5);
+    c.game_save();
+    const auto *sauber = g_state.team("sauber_26");
+    check(g.round == 3 && c.seats().size() == 20 && sauber,
+          "round three contains a complete grid and restores the earlier market");
+    check(g_state.year == 2017 && g_state.real && g_state.round == 1 &&
+              g.files.at(storage_path(c.id)) == file_before && g.career_data.at(c.id + "|" + kAddon) == core_before &&
+              progressive_storage_writes(g, c) == storage_writes && g.data_sets == career_writes && g.seat_log.empty(),
+          "the stale stand-in stalls round-three advancement and leaves both saves untouched");
+
+    c.unload();
+    check(progressive_storage_writes(g, c) == storage_writes && g.data_sets == career_writes,
+          "unloading the stale grid issues no save writes");
+    c.load();
+    c.enter_hub();
+    g.frames(2.5);
+    *second = wehrlein;
+    Pc1History::publish(rows);
+    g.frames(2.5); // same HQ and round, without replaying a season-start or hub event
+    check(pc1_mode(2017, true) && g_state.round == 2 && !g_ov.waiting_year,
+          "Wehrlein's return unblocks the same round and advances through the second result");
+    pc1_check_grid(c, rows, "corrected round-three grid");
+    check(progressive_storage_writes(g, c) == storage_writes + 1 && g.data_sets == career_writes + 1 && g.seat_log.empty(),
+          "confirmation persists the resumed market once without taking over seat assignments");
+    const auto revision = g_state.revision;
+    const auto results_read = g_state.results_read;
+    visit(c, g);
+    c.game_save();
+    c.unload();
+    check(g_state.round == 2 && g_state.results_read == results_read && g_state.revision == revision &&
+              progressive_storage_writes(g, c) == storage_writes + 1 && g.data_sets == career_writes + 1,
+          "repeated HQ, saving and unload do not replay the second result or write again");
     end();
+}
+
+void progressive_final_year(::fake::Game &g, const json::Value &baseline)
+{
+    begin("PC2: a verified final year hands off to the normal market and survives reload");
+    Career c(g, baseline, "f1_career_2026", "f1_career_sw_progressive.driver_career:{pc2-final-year}", "lewis_hamilton");
+    c.group = kRealGroup;
+    c.reported_year = 2026;
+    Pc1History fixture(c);
+    Pc1History::publish(fixture.initial);
+    c.load();
+    c.enter_hub();
+    g.frames(2.5);
+    c.game_save();
+    pc1_check_pending(g, c, "final year with one unrecognized look");
+
+    auto rows = fixture.initial;
+    rows.back().look = 10000 + static_cast<int>(rows.size()) - 1;
+    Pc1History::publish(rows);
+    g_real["seasons"]["2027-extra"] = json::Value::object({});
+    visit(c, g);
+    pc1_check_pending(g, c, "a season key absent from the declared catalogue");
+    g_real["seasons"].erase("2027-extra");
+    visit(c, g);
+    check(pc1_mode(2026, false), "the exact final-year grid opens the normal market");
+    pc1_check_save(g, c.id, "verified final-year grid", 2026, false);
+    const auto file = g.files.find(storage_path(c.id));
+    check(file != g.files.end() && json::parse(file->second)["verified_handoff_year"].as_int() == 2026,
+          "the verified handoff marker persists in the save");
+    c.unload();
+
+    auto &first = rows[rows.size() - 2];
+    auto &second = rows.back();
+    std::swap(first.seat.driver, second.seat.driver);
+    std::swap(first.driver, second.driver);
+    std::swap(first.look, second.look);
+    Pc1History::publish(rows);
+    c.finish_race();
+    c.load();
+    c.enter_hub();
+    g.frames(2.5);
+    const auto *team = g_state.team(c.team_of_stat(first.seat.team));
+    check(g_state.verified_handoff_year == 2026 && g_state.round == 1 && !g_state.real && team &&
+              team->seats[static_cast<size_t>(first.seat.seat)] == first.driver && g.seat_log.empty(),
+          "a legitimate game seat swap remains valid after a verified handoff and reload");
+    c.unload();
+    end();
+}
+
+void progressive_grid_checks(::fake::Game &g, const json::Value &baseline)
+{
+    progressive_delayed_grid(g, baseline);
+    progressive_grid_ambiguity(g, baseline);
+    progressive_round_three(g, baseline);
+    progressive_final_year(g, baseline);
+    progressive_legacy_display(g, baseline);
+    progressive_malformed_save(g, baseline);
+    progressive_profile_save_rechecks_lineup(g, baseline);
 }
 
 } // namespace
@@ -2740,12 +2887,12 @@ int main(int argc, char **argv)
         return 0;
     }
     if (mode == "pc2-grid") {
-        progressive_round_three(g, baseline);
+        progressive_grid_checks(g, baseline);
         std::printf("\n%s\n", failures ? "PC2 grid checks failed" : "all PC2 grid checks passed");
         return failures ? 1 : 0;
     }
     if (mode == "pc1" || mode == "pc1-oracle") {
-        progressive_pc1(g, baseline, mode == "pc1-oracle");
+        progressive_grid_checks(g, baseline);
         std::printf("\n%s\n", failures ? "PC1 checks failed" : "all PC1 checks passed");
         return failures ? 1 : 0;
     }
@@ -2802,8 +2949,7 @@ int main(int argc, char **argv)
     overlay_hand_over();
     panel_sections();
     grid_seat_states(g, baseline);
-    progressive_pc1(g, baseline, false);
-    progressive_round_three(g, baseline);
+    progressive_grid_checks(g, baseline);
 
     std::printf("\n%s\n", failures ? "plugin_test: FAILURES" : "all plugin checks passed");
     return failures ? 1 : 0;

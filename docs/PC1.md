@@ -43,6 +43,6 @@ Before treating an input as **ready**, verify a public, versioned contract for t
 
 ## Reproduce the timing defect
 
-From the repository root on Windows, run `native\build.bat plugin pc1` for the passing characterization. Run `native\build.bat plugin pc1-oracle` to exercise the same input against the desired outcome. On the PC1 baseline the second command exits 1 with five failed checks. It detects premature initialization on the default grid, the stale market and save after the historical rows arrive, and the same stale state after reload.
+On the historical PC1 checkout at `0c766f0`, run `native\build.bat plugin pc1` for the passing characterization. Running `native\build.bat plugin pc1-oracle` there exits 1 with five failed checks. It detects premature initialization on the default grid, the stale market and save after the historical rows arrive, and the same stale state after reload. The current branch uses `native\build.bat plugin pc2-grid` for independent lineup verification.
 
 The fixture seeds a synthetic parsed catalogue and publishes seats through the fake game. It exercises HQ callbacks, F7 state and both save copies. A second career covers missing rows, five matching appearances, a tied 2017/2018 match and a complete field delivered in reverse order. Its Force India and Sauber labels update while their colors retain the baseline values. No owner completion event is simulated. A PC2 acceptance test will need a verified provider input before it can require the market to initialize.

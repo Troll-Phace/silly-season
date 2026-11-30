@@ -4058,7 +4058,7 @@ float draw_header_compact(ov::Paint *p, const OverlayData &d, float px, float py
     // the year, on the right, and the round beside it
     float rx = px + pw - 24 * k;
     char season[16];
-    if (d.waiting_year)
+    if (d.waiting_year && !d.display_year)
         std::snprintf(season, sizeof season, "%s", "\xE2\x80\x94");
     else
         std::snprintf(season, sizeof season, "%d", d.display_year);
@@ -4078,13 +4078,14 @@ float draw_header_compact(ov::Paint *p, const OverlayData &d, float px, float py
     // the window's status, as a chip
     // 1.1.3 (15 Nov): "confirmed" only once the game confirms it: the market's closed grid is a projection until its
     // seats are written, and the written ones the game hasn't shown yet are pending
-    const char *status = d.waiting_year     ? T("LEYENDO LA TEMPORADA REAL", "READING THE REAL SEASON")
+    const char *status = d.waiting_lineup && d.display_year ? T("MERCADO EN ESPERA", "MARKET ON HOLD")
+                         : d.waiting_year     ? T("LEYENDO LA TEMPORADA REAL", "READING THE REAL SEASON")
                          : d.open_seats > 0 ? T("PENDIENTE DE CONFIRMAR", "PENDING CONFIRMATION")
                          : d.finalised      ? (d.real ? T("PARRILLA CERRADA", "GRID CONFIRMED") : T("PARRILLA PREVISTA", "PROJECTED GRID"))
                          : d.real           ? T("TEMPORADA REAL", "THE REAL SEASON")
                          : d.deadline       ? (d.deadline == 1 ? "DEADLINE DAY · LAST RACE" : "DEADLINE DAY · 2 RACES LEFT")
                                             : T("MERCADO ABIERTO", "TRANSFER WINDOW OPEN");
-    uint32_t scol = d.waiting_year ? ui::kAmber : d.finalised ? ui::kGold : d.deadline ? ui::kRed : ui::kGreen;
+    uint32_t scol = d.waiting_lineup || d.waiting_year ? ui::kAmber : d.finalised ? ui::kGold : d.deadline ? ui::kRed : ui::kGreen;
     ov::TextStyle ss_ = ui::ts(12 * k, ui::kText, ov::align::right | ov::align::middle, 1.6f * k);
     float cw = ui::text_w(p, ss_, status) + 44 * k, ch = 30 * k;
     float cx = x - 18 * k - cw, cy = py + (hh - ch) / 2 - 1 * k;
@@ -4154,8 +4155,8 @@ void draw_ticker(ov::Paint *p, const OverlayData &d, float x, float y, float w, 
     }
     if (items.empty())
         items.push_back({"SILLY SEASON",
-                         d.waiting_year ? (d.es ? "Leyendo la temporada real: el mercado abre en tu próxima visita a Team HQ"
-                                                : "Reading the real season: the market opens at your next Team HQ visit")
+                         d.waiting_year ? (d.es ? "Esperando la temporada y la parrilla de esta carrera"
+                                                : "Waiting for the season and lineup for this round")
                          : d.es ? "El paddock empieza a hablar después de las primeras carreras" : "The paddock starts talking after the first races",
                          ui::kMuted, 0, 0});
     float sep = 56 * k, total = 0;

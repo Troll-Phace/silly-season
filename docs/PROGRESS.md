@@ -1,13 +1,22 @@
 # Active batch: Progressive Career compatibility
 
 Phase: PC2
-Status: Market readiness is blocked. PC1 research is complete and the 2017 display fix is merged.
-Next action: Revisit PC2 when Progressive exposes its current grid-check result for the loaded career and round. Version 0.8.12 consumes that result internally.
+Status: PC2 is implemented and verified locally on `codex/pc2-lineup-verification`.
+Next action: PC3 can now design isolated reconciliation for previously misidentified markets. In-game market acceptance remains open in PC6.
 
 ## PC2 lineup readiness
 
-- Verify that a read-only query can return Progressive’s check result for the active career slot, season index, year and round. On reload, Silly Season must be able to obtain the current result even if it missed an earlier event.
-- Use the 2017 round-three reload as the acceptance case. Readiness must stay pending while Giovinazzi occupies Sauber’s second seat. It may become ready only after Wehrlein returns and Progressive verifies the corrected grid for that same slot and round.
+At idle Team HQ, Silly Season compares each current race seat with its expected occupant for the active slot, season and round. The 2017 round-three acceptance case keeps the market pending while Giovinazzi occupies Sauber's second seat. Wehrlein's return opens the market only when the rest of the field also matches. [Implementation plan](PLAN.md#pc2--independently-verify-the-active-lineup)
+
+The verifier uses the owner-reported year, the exact save-slot ID and a fresh snapshot of every occupied seat. It checks the historical team, seat index, resolved driver stat, driver-key domain and appearance. A custom driver or chosen-team lineup whose placement cannot be established stays pending. A tracker ID shared by several saves also stays pending until the core identifies the slot. A correctly attributed final-season market records its verified handoff so subsequent ordinary market transfers survive reload.
+
+For seasons with scheduled changes, the verifier reads the active championship's weekend list and progress. Progressive 0.8.12 matches nearby circuits to historical dates, scales unmatched rounds to the live calendar, and caps stand-in duration. The synthetic fixtures exercise the return on full-length, reordered and shortened calendars. The reconstruction used the provider's calendar reader at RVA `0x7a790`, round mapping at `0x6ae60` and interval construction at `0x6a780`. Static REA evidence: `ev_6350db4138bbab2dec8ede0eb9c38ca72e67c6d556badde875937fcebe439464` and `ev_4c19b287143c8d3fdc213a4fd7892e9280ce256ddc39a3cd2b945043156280e3`.
+
+A legacy save with a conflicting market year or mode keeps its saved data and historical display. PC3 owns reconciliation. PC6 owns live acceptance of the market gate.
+
+**Verification on November 30, 2026.** The focused `plugin_test.exe data/baseline.json swofty.json pc2-grid` run passed all 66 assertions. The round-three reload preserved both save copies through HQ, saving and unload with the wrong stand-in. Returning Wehrlein while HQ stayed open advanced the second result once. The fixtures also cover an invalidated grid at profile save, corrupt save copies, and a legitimate post-handoff transfer on reload.
+
+Both `native\build.bat quick` and `native\build.bat test` passed simulation, grid, history and plugin checks with the installed 0.8.12 catalogue available read-only. The framework validator and all 13 harness tests passed. The whitespace check passed. Independent review identified the missing handoff marker, season setup overwriting a verified stand-in, and an incomplete catalogue allowing an early handoff. Each now has a runtime guard or correction and regression coverage.
 
 ### Provider query investigation, November 30, 2026
 
@@ -23,7 +32,7 @@ The provider registers a 32-byte v1 history table with three callbacks. Their bo
 
 Verification on November 30: `native\build.bat plugin pc2-grid` exited 0 with `all PC2 grid checks passed`. Both lineups matched 2017. `native\build.bat quick` exited 0 across simulation, grid, history and plugin suites. The framework validator and whitespace checks passed.
 
-PC2.1–PC2.3 depend on a provider result with documented freshness. Once available, validate the slot, season index, year and round on fresh load and resume. Test a missed event, a stale positive after switching slots or rounds, and repeated HQ visits. Only a current positive may initialize or advance the market, once. The existing production market still has the PC1 timing defect.
+The provider-query investigation led to the independent lineup check above. PC1 describes the earlier production behavior.
 
 ## Fork integration on November 30, 2026
 
@@ -33,7 +42,7 @@ The default-grid race is reproduced on the product baseline `7645765`, which inc
 
 ## Findings and handoff
 
-The EA session shows the 2026 match before the career owner reported 2017 and applied its lineup. The synthetic career then demonstrates why the wrong year persists after the seats change and the save reopens. Independent review found no blocking issue. The owner supplies the season year, but successful seat application for the active slot and index has no verified consumer contract in the inspected materials. PC2 remains blocked on that contract, including resumed careers. [Evidence and reproduction](PC1.md) · [Deferred issues](ISSUES.md)
+The PC1 EA session showed the 2026 match before the career owner reported 2017 and applied its lineup. The synthetic career demonstrated why the wrong year persisted after the seats changed and the save reopened. That finding motivated the independent lineup check in PC2. [Evidence and reproduction](PC1.md) · [Deferred issues](ISSUES.md)
 
 ## Verification
 

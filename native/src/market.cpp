@@ -3942,6 +3942,8 @@ Value to_json(const State &st)
     for (const auto &[team, pair] : st.next_grid)
         next[team] = Value::array({pair[0], pair[1]});
     v["real"] = st.real;
+    if (st.verified_handoff_year)
+        v["verified_handoff_year"] = st.verified_handoff_year;
     Value &real_moves = v["real_moves"];
     real_moves = Value::array();
     for (const State::RealMove &m : st.real_moves)
@@ -4305,6 +4307,7 @@ bool from_json(State &st, const Value &v)
         for (const auto &[team, pair] : *next)
             out.next_grid[std::string(team)] = {std::string(pair[0].as_string()), std::string(pair[1].as_string())};
     out.real = v["real"].as_bool();
+    out.verified_handoff_year = static_cast<int>(v["verified_handoff_year"].as_int());
     if (const json::Array *moves = v["real_moves"].if_array())
         for (const Value &o : *moves)
             out.real_moves.push_back({std::string(o["driver"].as_string()), std::string(o["from"].as_string()),

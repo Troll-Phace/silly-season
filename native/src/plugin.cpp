@@ -214,6 +214,7 @@ private:
 json::Value g_baseline;
 bool g_baseline_ok = false;
 bool g_loaded = false;         // a career this addon handles is loaded
+bool g_progressive_save_conflict = false;
 std::atomic<const F2RevampCareer *> g_f2{nullptr}; // F2 Revamp's career service, when that addon is on
 bool g_f2_waiting = false;     // an F2 Revamp career in its F2 season: the market starts once the player is in F1
 int g_report_seq = 0;          // rounds completed in this session (each a report after the race)
@@ -451,12 +452,16 @@ int g_saves_written = 0, g_saves_same = 0, g_saves_skipped = 0; // this career's
 
 // only_if_changed: the game's own saves (1.1.3). With g_lock not taken since the last write, nothing changed and the
 // JSON isn't even built; Team HQ and leaving the career always compare the whole state.
-void save_state(const char *why, bool only_if_changed = false)
+bool market_active();
+bool progressive_save_allowed();
+
+void save_state(const char *why, bool only_if_changed = false, bool verified_at_hq = false)
 {
-    if (!g_loaded)
+    if (!market_active())
         return;
     Timing tm("save", 10);
-    follow_career_id();
+    if (!g_real_career)
+        follow_career_id();
     if (g_state.career.empty())
         g_state.career = career::saves::current(); // a new career gets its id with its first save
     if (g_state.career.empty()) {
@@ -484,6 +489,8 @@ void save_state(const char *why, bool only_if_changed = false)
         g_saved_changes = g_lock.changes.load();
         return;
     }
+    if (g_real_career && !verified_at_hq && !progressive_save_allowed())
+        return;
     // 1.1.3 (15 Nov): a new revision for a copy that changed. Its field is near the top of the text: it is changed
     // there rather than the whole tree dumped again.
     {
@@ -547,6 +554,12 @@ bool load_saved(const std::string &career)
         const char *from = "";
     } data, store;
     auto take = [&](Copy &c, const json::Value &v, const char *from) {
+        if (g_real_career) {
+            g_progressive_save_conflict = true;
+            if (v["career"].as_string() != career || v["group"].as_string() != kRealGroup ||
+                !v["year"].is_int() || !v["real"].is_bool() || !v["season_index"].is_int())
+                return;
+        }
         ss::State st;
         if (!ss::from_json(st, v))
             return;
@@ -575,6 +588,7 @@ bool load_saved(const std::string &career)
         log("[silly-season] career %s: the career data holds revision %llu and the storage %llu; the newer (%s) is taken",
             career.c_str(), static_cast<unsigned long long>(data.st.revision), static_cast<unsigned long long>(store.st.revision),
             pick.from);
+    g_progressive_save_conflict = false;
     g_state = std::move(pick.st);
     log("[silly-season] career %s: state from the %s (season %d, round %d, revision %llu)", career.c_str(), pick.from,
         g_state.year, g_state.round, static_cast<unsigned long long>(g_state.revision));
@@ -904,9 +918,34 @@ struct DisplayBrand {
 struct ProgressiveDisplay {
     int year = 0, season = -1;
     bool refresh = false;
+    bool pending_overlay = false;
+    int previewed_news = 0; // presentation cursor for a market held pending
     std::map<std::string, DisplayBrand> teams;
 };
 ProgressiveDisplay progressive_display;
+
+// The owner supplies the year. Only an idle HQ can verify the grid for a specific slot and weekend.
+struct ProgressiveReadiness {
+    std::string owner;
+    int year = 0, season = -1;
+    int verified_round = 0, rounds = 0;
+    uintptr_t entity = 0;
+};
+ProgressiveReadiness progressive;
+bool progressive_needs_setup = false;
+
+bool market_active()
+{
+    if (!g_loaded || !g_real_career)
+        return g_loaded;
+    if (!progressive.verified_round || progressive.owner != g_state.career ||
+        career::saves::current() != progressive.owner ||
+        reinterpret_cast<uintptr_t>(career::entity()) != progressive.entity)
+        return false;
+    const auto pos = career::current_round();
+    return pos && pos->season_index == progressive.season && pos->round == progressive.verified_round &&
+           pos->rounds == progressive.rounds;
+}
 
 void observe_display_year(const events::Context &ctx, const career::events::SeasonStart *start = nullptr);
 
@@ -914,6 +953,7 @@ void begin_career(const events::Context &ctx, bool fresh)
 {
     std::lock_guard lock(g_lock);
     progressive_display = {};
+    progressive = {};
     if (!g_baseline_ok && !load_baseline())
         return;
     const auto &view = ctx.career();
@@ -938,7 +978,7 @@ void begin_career(const events::Context &ctx, bool fresh)
             team < 0 ? ", his row not read yet" : "");
         return;
     }
-    begin_market(group, market_id(career_id(&ctx), group, fresh), fresh);
+    begin_market(group, group == kRealGroup ? career_id(&ctx) : market_id(career_id(&ctx), group, fresh), fresh);
     observe_display_year(ctx);
 }
 
@@ -950,19 +990,29 @@ void begin_market(const std::string &group, const std::string &id, bool fresh)
     g_keen_known = false;
     g_keen_prev.clear();
     g_real_career = group == kRealGroup;
+    progressive_needs_setup = g_real_career;
     if (g_real_career && !load_real_data()) {
         if (g_loaded)
             save_state("another career");
         g_loaded = false;
         return;
     }
-    if (g_loaded && g_state.career == id && !id.empty())
+    if (g_loaded && g_state.career == id && g_state.group == group && !id.empty())
         return; // created, then loaded: same career
+    g_rating_queue.clear();
+    g_retire_after_save.clear();
+    g_progressive_save_conflict = false;
     g_state = ss::State{};
     g_pool_read = false;
     g_adopted_from.clear();
-    bool have = !fresh && !id.empty() &&
-                (load_saved(id) || adopt_tracker_key(id) || (!provisional_id(id) && adopt_provisional(id, group)));
+    bool have = false;
+    if (!id.empty() && (g_real_career || !fresh)) {
+        have = load_saved(id);
+        if (g_real_career && have && fresh)
+            g_progressive_save_conflict = true;
+        if (!g_real_career && !have)
+            have = adopt_tracker_key(id) || (!provisional_id(id) && adopt_provisional(id, group));
+    }
     if (!have) {
         std::string err;
         if (!ss::init(g_state, g_baseline, group, seed_for(id), &err)) {
@@ -1431,6 +1481,10 @@ bool read_real_grid(std::vector<RealSeat> &out, std::string &why)
                 std::snprintf(hex + b * 2, 3, "%02x", buf[off + b]);
             g_row_raw[driver >> 16] = hex;
         }
+        if (g_real_career && !teamless && car && seat > 1) {
+            why = "invalid race seat";
+            return false;
+        }
         if (teamless || !car || seat < 0 || seat > 1)
             continue; // a reserve, a free agent or a driver without a car
         RealSeat s{driver >> 16, team >> 16, seat, (ordinal & rows::kHumanBit) != 0, look};
@@ -1688,11 +1742,12 @@ bool shared_player(const std::string &id, const std::vector<RealSeat> &seats)
 }
 
 // g_lock held: the market takes the game's grid; false when it can't be read (the caller falls back)
-bool sync_real_grid()
+bool sync_real_grid(const std::vector<RealSeat> *verified = nullptr)
 {
-    std::vector<RealSeat> seats;
+    std::vector<RealSeat> snapshot;
+    const auto &seats = verified ? *verified : snapshot;
     std::string why;
-    if (!read_real_grid(seats, why)) {
+    if (!verified && !read_real_grid(snapshot, why)) {
         std::string said = "unread: " + why;
         if (said != g_real_grid_said) {
             g_real_grid_said = said;
@@ -2140,7 +2195,7 @@ void track_race_over(const char *where)
     std::lock_guard lock(g_lock.quiet());
     TrackTally t = g_tally;
     g_tally = TrackTally{};
-    if (!g_loaded || !settings().on_track)
+    if (!market_active() || !settings().on_track)
         return;
     // 1.1.3 (15 Nov): a race the telemetry could read counts as one with data, events or not (a clean race: 0
     // incidents, not "no data yet"). A restart's session is dropped whole later, this mark with it.
@@ -2173,7 +2228,7 @@ void track_race_over(const char *where)
 void on_track_event(const char *kind, const SwoftyEvent *ev)
 {
     std::lock_guard lock(g_lock.quiet()); // kept for the next Team HQ: nothing saved changes here
-    if (!g_loaded || !settings().on_track)
+    if (!market_active() || !settings().on_track)
         return;
     ++g_tally.raw;
     if (!g_track_race.load()) {
@@ -2946,6 +3001,7 @@ struct UiAlert {
 
 struct OverlayData {
     bool career = false, enabled = true, es = false, effects = true;
+    bool waiting_lineup = false;
     bool waiting_year = false; // 1.1.3: a Progressive career whose real year isn't known yet: the panel says so
     bool real = false; // history mode: the real season is told
     int version = 0;
@@ -3095,6 +3151,23 @@ bool g_overlay_ready = false;
 void observe_display_year(const events::Context &ctx, const career::events::SeasonStart *start)
 {
     const auto &view = ctx.career();
+    if (g_real_career) {
+        if (!view || view->data_group != kRealGroup || view->id != g_state.career ||
+            view->id.empty() || tracker_key(view->id) || provisional_id(view->id)) {
+            progressive = {};
+        } else {
+            const int season = start ? start->season_index : view->season;
+            const int year = start ? start->year : view->year;
+            // A season-start report can precede the HQ context's year, but never carry it across a slot or season.
+            if (progressive.owner != view->id || progressive.season != season ||
+                (year != 0 && progressive.year != year)) {
+                progressive = {};
+                progressive.owner = view->id;
+                progressive.season = season;
+                progressive.year = year;
+            }
+        }
+    }
     if (!g_loaded || !g_real_career || !view || view->data_group != kRealGroup || view->id.empty() ||
         (view->id != g_state.career && view->id != g_slot_raw))
         return;
@@ -3218,6 +3291,8 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
     o.year = st.year;
     o.display_year = g_real_career ? progressive_display.year : st.year;
     o.waiting_year = g_real_career && (!o.display_year || st.season_index < 0 || progressive_display.season < st.season_index);
+    o.waiting_lineup = g_real_career && !market_active();
+    progressive_display.pending_overlay = o.waiting_lineup;
     o.round = st.round;
     o.rounds = st.rounds;
     o.finalised = st.finalised;
@@ -4032,7 +4107,18 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
             if (m.year == st.year - 1 && (m.kind == "transfer" || m.kind == "promotion" || m.kind == "comeback") && o.cover_moves.size() < 10)
                 o.cover_moves.push_back(ui_move(m));
 
-    auto breaking = o.waiting_year ? std::vector<ss::NewsItem>{} : ss::take_breaking(g_state, 4);
+    std::vector<ss::NewsItem> breaking;
+    if (!o.waiting_year) {
+        if (o.waiting_lineup) {
+            ss::State display_news;
+            display_news.news = st.news;
+            display_news.banner_news = std::max(st.banner_news, progressive_display.previewed_news);
+            breaking = ss::take_breaking(display_news, 4);
+            progressive_display.previewed_news = display_news.banner_news;
+        } else {
+            breaking = ss::take_breaking(g_state, 4);
+        }
+    }
     // 1.1.4: only the new ones; what still waits on screen is carried over when the render thread takes this data
     for (UiAlert &a : new_alerts)
         o.alerts.push_back(std::move(a));
@@ -4114,6 +4200,10 @@ void career_ready()
     if (!g_loaded)
         return;
     ss::Settings s = settings();
+    if (g_real_career && !market_active()) {
+        update_overlay(s);
+        return;
+    }
     ss::localize(g_state, s.lang != "en");
     g_state.player_name = s.lang == "en" ? "You" : "Tú";
     if (g_state.legacy_news > 0) {
@@ -4354,7 +4444,7 @@ struct SillySeasonMarket {
 int svc_sign(uint32_t driver_stat, uint32_t team_stat, int until)
 {
     std::lock_guard lock(g_lock);
-    if (!g_loaded)
+    if (!market_active() || (g_real_career && g_state.real))
         return 2;
     // the caller just moved the driver: read the grid again so the market sees him in that car now
     sync_real_grid();
@@ -4576,6 +4666,51 @@ void confirm_open_seats()
         g_state.seat_checks.clear();
 }
 
+bool verify_progressive_hq(const std::optional<career::RoundPosition> &pos, std::vector<RealSeat> &seats)
+{
+    progressive.verified_round = 0;
+    const uintptr_t entity = reinterpret_cast<uintptr_t>(career::entity());
+    if (g_progressive_save_conflict || !pos || !entity || progressive.owner.empty() || progressive.owner != g_state.career ||
+        progressive.owner != career::saves::current() || progressive.season != pos->season_index ||
+        pos->season_index < 0 || pos->round < 1 || pos->round > pos->rounds ||
+        progressive.year < g_real_first || !progressive_catalogue_valid())
+        return false;
+    const bool handed_off = g_state.verified_handoff_year == g_real_last && g_state.year >= g_real_last &&
+                            g_state.season_index >= 0 && !g_state.real;
+    if (g_state.season_index >= 0) {
+        int step = pos->season_index - g_state.season_index;
+        if (step < 0 || step > 1 || (!step && g_state.round > pos->round))
+            return false;
+        if (handed_off) {
+            if (progressive.year != g_real_last && progressive.year != g_state.year + step)
+                return false;
+        } else if (g_state.year != progressive.year - step || g_state.real != (g_state.year < g_real_last)) {
+            return false; // a legacy year/mode mismatch belongs to PC3
+        }
+    }
+    std::string why;
+    if (!read_real_grid(seats, why))
+        return false;
+    // A normal market can legitimately move seats after its verified handoff.
+    if (!handed_off && (progressive.year > g_real_last ||
+                        !progressive_lineup_matches(progressive.year, pos->round, pos->rounds, seats)))
+        return false;
+    progressive.entity = entity;
+    progressive.verified_round = pos->round;
+    progressive.rounds = pos->rounds;
+    if (market_active()) // recheck slot, entity and calendar after reading the rows
+        return true;
+    progressive.verified_round = 0;
+    return false;
+}
+
+// A save hook can run after the grid changes within the same weekend.
+bool progressive_save_allowed()
+{
+    std::vector<RealSeat> seats;
+    return verify_progressive_hq(career::current_round(), seats);
+}
+
 void on_hub()
 {
     Timing tm("team hq", 30);
@@ -4584,9 +4719,21 @@ void on_hub()
         return;
     tm.mark("lock");
     ss::Settings s = settings();
+    std::vector<RealSeat> verified;
+    const auto pos = career::current_round();
+    if (g_real_career) {
+        g_grid_read_now = g_grid_valid_now = false;
+        if (!verify_progressive_hq(pos, verified)) {
+            progressive.verified_round = 0;
+            if (progressive_display.refresh || !progressive_display.pending_overlay)
+                update_overlay(s);
+            return;
+        }
+    } else {
+        follow_career_id();
+    }
     ss::localize(g_state, s.lang != "en");
 
-    follow_career_id();
     // My Team: the core can't write race seats there (no DriverCareerContractsManagerComponent), so the market only
     // observes the game's moves. 1.0.1 announced signings that never happened (a player report).
     if (!g_state.observer && !g_state.real) {
@@ -4601,7 +4748,16 @@ void on_hub()
     // The career's rows say the grid. 1.1.3: the last session's cars are only the fallback when the rows can't be read.
     // They used to be taken first, so a move the game made before a session (My Team's own market, an editor) was
     // already in the market when the rows were read: the observer never told it, and the log never named it.
-    bool rows_read = sync_real_grid();
+    bool rows_read = sync_real_grid(g_real_career ? &verified : nullptr);
+    if (g_real_career && !rows_read) {
+        progressive.verified_round = 0;
+        update_overlay(s);
+        return;
+    }
+    if (progressive_needs_setup) {
+        progressive_needs_setup = false;
+        career_ready();
+    }
     if (rows_read)
         confirm_open_seats(); // 1.1.3: last winter's seats the rows hadn't shown yet
     tm.mark("game grid");
@@ -4643,7 +4799,6 @@ void on_hub()
     // 1.1.3 (15 Nov): where the game is, first. The first visit of a new season closes the year before with its own
     // races and only then reads the standings, which are the new year's: before, a new year's rounds also went into
     // the year that was closing and were read again after it, and a career's totals counted them twice.
-    auto pos = career::current_round();
     bool turning = pos && g_state.season_index >= 0 && pos->season_index > g_state.season_index;
     if (!turning)
         read_season_results(); // this season's standings: the rounds run, and whether they are the ones the market took
@@ -4677,7 +4832,7 @@ void on_hub()
     if (same_season && g_results_differ && !another)
         log("[silly-season] results: a round the market took reads differently now (a correction, not another career): the "
             "market is kept");
-    if (pos && g_state.season_index >= 0 &&
+    if (!g_real_career && pos && g_state.season_index >= 0 &&
         (g_state.season_index > pos->season_index || another ||
          (g_state.season_index == pos->season_index && g_state.round > pos->round + 1))) {
         char why[220];
@@ -4718,8 +4873,10 @@ void on_hub()
             auto changes = ss::start_new_season(g_state, s, &ratings);
             g_state.season_index = pos->season_index;
             log("[silly-season] season %d: %zu seat(s) change", g_state.year, changes.size());
-            if (g_real_career && g_real_ok && g_state.year <= g_real_last)
-                start_real_season(g_state.year, pos->rounds);
+            if (g_real_career && g_real_ok && g_state.year <= g_real_last) {
+                start_real_season(progressive.year, pos->rounds);
+                ss::sync_grid(g_state, g_last_cars); // restore this weekend's verified occupants over season-opening seats
+            }
             if (real_season) {
                 log("[silly-season] history: Progressive puts %d's real line-up on the grid", g_state.year);
                 ratings.clear();
@@ -4763,20 +4920,8 @@ void on_hub()
         if (g_state.season_index < 0) {
             // first visit: take the career where it is, without replaying the rounds already raced
             if (g_real_career) {
-                // 1.1.3: only rows of this career read in this visit tell the year. A first read that fails (the game
-                // still filling the rows) left the career before's in g_last_seats, and their year was taken.
-                int year = 0;
-                if (!g_grid_read_now || g_last_seats_owner != rows_owner())
-                    log("[silly-season] history: this career's rows weren't read in this visit; the real year waits for them");
-                else
-                    year = detect_real_year();
-                if (year)
-                    start_real_season(year, pos->rounds);
-                else {
-                    log("[silly-season] history: the real year can't be told from the grid yet; the market waits for the next Team HQ");
-                    update_overlay(s);
-                    return;
-                }
+                start_real_season(progressive.year, pos->rounds);
+                ss::sync_grid(g_state, g_last_cars); // restore this weekend's verified occupants over season-opening seats
             } else {
                 realign_year(pos->season_index);
             }
@@ -4820,11 +4965,13 @@ void on_hub()
             g_season_ended = g_moves_finalised = false;
         }
     }
+    if (g_real_career && g_state.year == g_real_last && !g_state.real)
+        g_state.verified_handoff_year = g_real_last;
     tm.mark("market");
     // 1.1.3 (15 Nov): stand-ins, returns and mid-season moves only on a valid read of this career's rows, and never into
     // the human's or a protected seat. One that can't be written now: a return waits for the next Team HQ; a stand-in
     // is called off (its race is next) and a sacking or a swap is taken back before anyone reads it.
-    {
+    if (!g_real_career || !g_state.real) {
         std::vector<ss::SeatChange> now;
         for (const ss::SeatChange &c : ss::take_pending(g_state)) {
             const char *no = write_blocked(c);
@@ -4858,7 +5005,7 @@ void on_hub()
     update_overlay(s);
     tm.mark("overlay");
     g_popup_wait = 1.5; // let Team HQ settle before a popup
-    save_state("team hq");
+    save_state("team hq", false, g_real_career);
     tm.mark("save");
 }
 
@@ -4891,12 +5038,27 @@ bool g_reset_press_row = false;
 
 void frame_tick(double dt, void *)
 {
+    {
+        std::lock_guard lock(g_lock.quiet());
+        if (g_loaded && g_real_career && !progressive.verified_round) {
+            g_press_answer = -1;
+            g_awards_done = g_cover_done = g_reveal_done = 0;
+            g_seen_request = false;
+            if (g_hub_idle && progressive_display.refresh)
+                update_overlay(settings());
+            if (g_hub_idle && (g_round_poll -= dt) <= 0) {
+                g_round_poll = 2.0;
+                on_hub();
+            }
+            return;
+        }
+    }
     Timing tm("frame", 16); // 1.1.3: which part of a slow frame was ours
     watch_track_clock();
     {
         // 1.1.52: the season roll's rating writes, 4 a frame
         std::lock_guard lock(g_lock.quiet());
-        for (int n = 0; n < 4 && !g_rating_queue.empty(); ++n) {
+        for (int n = 0; n < 4 && !g_rating_queue.empty() && market_active(); ++n) {
             const ss::RatingChange rc = g_rating_queue.front();
             g_rating_queue.erase(g_rating_queue.begin());
             career::DriverRatings dr;
@@ -4916,7 +5078,7 @@ void frame_tick(double dt, void *)
     }
     if (int choice = g_press_answer.exchange(-1); choice >= 0) {
         std::lock_guard lock(g_lock);
-        const ss::State::Press *q = g_loaded ? ss::press_pending(g_state) : nullptr;
+        const ss::State::Press *q = market_active() ? ss::press_pending(g_state) : nullptr;
         if (q && q->id == g_press_answer_id.load()) {
             ss::Settings s = settings();
             ss::localize(g_state, s.lang != "en");
@@ -4937,7 +5099,7 @@ void frame_tick(double dt, void *)
     for (auto [flag, field] : {std::pair{&g_awards_done, &ss::State::awards_shown}, std::pair{&g_cover_done, &ss::State::cover_shown}})
         if (int year = flag->exchange(0); year > 0) {
             std::lock_guard lock(g_lock);
-            if (g_loaded && g_state.*field != year) {
+            if (market_active() && g_state.*field != year) {
                 g_state.*field = year;
                 update_overlay(settings());
                 save_state("overlay seen");
@@ -4947,7 +5109,7 @@ void frame_tick(double dt, void *)
     if (int year = g_reveal_done.exchange(0); year > 0) {
         // the player watched next season's grid revealed: once a season
         std::lock_guard lock(g_lock);
-        if (g_loaded && g_state.year == year && g_state.reveal_year != year) {
+        if (market_active() && g_state.year == year && g_state.reveal_year != year) {
             g_state.reveal_year = year;
             update_overlay(settings());
             save_state("grid reveal");
@@ -4957,7 +5119,7 @@ void frame_tick(double dt, void *)
     if (g_seen_request.exchange(false)) {
         // the F7 panel was opened: everything in it counts as read
         std::lock_guard lock(g_lock);
-        if (g_loaded) {
+        if (market_active()) {
             ss::Settings s = settings();
             ss::localize(g_state, s.lang != "en");
             ss::mark_seen(g_state);
@@ -4990,9 +5152,10 @@ void frame_tick(double dt, void *)
     if ((g_round_poll -= dt) <= 0) {
         g_round_poll = 2.0;
         if (g_loaded)
-            if (auto pos = career::current_round(); pos && pos->season_index * 100 + pos->round != g_round_seen) {
+            if (auto pos = career::current_round(); (pos && pos->season_index * 100 + pos->round != g_round_seen) ||
+                (g_real_career && !market_active())) {
                 log("[silly-season] hub: the game's round changed to %d (season index %d) after Team HQ opened",
-                    pos->round, pos->season_index);
+                    pos ? pos->round : 0, pos ? pos->season_index : -1);
                 tm.mark("round check");
                 on_hub();
                 tm.mark("team hq again");
@@ -5016,7 +5179,8 @@ void frame_tick(double dt, void *)
     g_popup_wait -= dt;
     if (g_popup_wait < 0) {
         g_lock.touch(); // the news shown are marked as shown
-        show_news();
+        if (market_active())
+            show_news();
         tm.mark("news popup");
     }
 }
@@ -5042,7 +5206,7 @@ bool take_grid(std::span<const events::Entrant> entrants, const char *where)
     std::vector<ss::GridCar> cars;
     for (const events::Entrant &e : entrants)
         cars.push_back({strip_game(e.driver.id()), strip_game(e.team.id()), e.human});
-    if (!g_loaded || cars.empty())
+    if (!market_active() || cars.empty())
         return false;
     g_grid = std::move(cars);
     g_grid_dirty = true;
@@ -5080,7 +5244,7 @@ std::atomic<bool> g_grid_wanted{false}; // this session's grid is not known yet:
 SWOFTY_ON_CHANGE(menu, std::string_view v)
 {
     std::lock_guard lock(g_lock);
-    if (!g_loaded) {
+    if (!market_active()) {
         log("[silly-season] menu %.*s: no Silly Season career is loaded", int(v.size()), v.data());
         return;
     }
@@ -5139,7 +5303,9 @@ SWOFTY_ON_CHANGE(press_answer, std::string_view v)
     if (v.size() != 1 || v[0] < '1' || v[0] > '3')
         return;
     std::lock_guard lock(g_lock);
-    const ss::State::Press *q = g_loaded ? ss::press_pending(g_state) : nullptr;
+    const ss::State::Press *q = market_active() ? ss::press_pending(g_state) : nullptr;
+    if (!market_active())
+        return;
     if (q) {
         g_press_answer_id = q->id;
         g_press_from_hub = true;
@@ -5230,11 +5396,18 @@ SWOFTY_ON_LOAD
     });
     events::on("career.hub").after([](std::span<const std::byte>, const events::Context &ctx) {
         std::lock_guard lock(g_lock.quiet());
+        const auto &view = ctx.career();
+        if (g_loaded && g_real_career && (g_state.career.empty() || provisional_id(g_state.career) || tracker_key(g_state.career)) &&
+            view && view->data_group == kRealGroup && !view->id.empty() && !tracker_key(view->id) &&
+            !provisional_id(view->id) && view->id == career::saves::current()) {
+            progressive = {};
+            begin_market(kRealGroup, view->id, false);
+        }
         observe_display_year(ctx);
     });
     events::on<career::events::Saving>().before([](career::events::Saving &, const events::Context &) {
         std::lock_guard lock(g_lock.quiet()); // the game saving changes nothing in the market
-        if (g_loaded && g_state.career.empty())
+        if (market_active() && g_state.career.empty())
             g_state.career = career::saves::current(); // set for this event
         save_state("profile save", true);
     });
@@ -5260,6 +5433,8 @@ SWOFTY_ON_LOAD
         g_own_team_name.clear();
         g_real_grid_said.clear();
         progressive_display = {};
+        progressive = {};
+        progressive_needs_setup = false;
         g_real_career = g_real_now = false;
         g_row_look.clear();
         g_last_seats.clear(); // 1.1.3: the next career never tells its year from these rows
@@ -5299,7 +5474,7 @@ SWOFTY_ON_LOAD
         g_track_race = true;
         std::lock_guard lock(g_lock.quiet());
         g_lights_out = true; // 1.1.52: this session is a race, whatever type the core gave it
-        if (g_loaded && settings().on_track) {
+        if (market_active() && settings().on_track) {
             open_feed();
             g_track_told_off = false;
             g_track_clock = -1;
@@ -5378,7 +5553,7 @@ SWOFTY_ON_LOAD
             return;
         tm.mark("career check");
         std::lock_guard lock(g_lock.quiet());
-        if (!g_loaded)
+        if (!market_active())
             return;
         tm.mark("lock");
         note_weekend(ctx, "session start");
@@ -5408,7 +5583,7 @@ SWOFTY_ON_LOAD
             return;
         {
             std::lock_guard lock(g_lock.quiet());
-            if (g_loaded)
+            if (market_active())
                 note_session_end(ctx);
         }
         if (!ctx.session() || ctx.session()->type != events::SessionType::race)
@@ -5423,7 +5598,7 @@ SWOFTY_ON_LOAD
                 results.push_back({strip_game(e.driver.id()), p.position});
         }
         std::lock_guard lock(g_lock.quiet());
-        if (g_loaded) {
+        if (market_active()) {
             g_results.insert(g_results.end(), results.begin(), results.end());
             log("[silly-season] race result: %zu classified car(s)", results.size());
         }
@@ -5436,7 +5611,7 @@ SWOFTY_ON_LOAD
             return;
         // the game reads ratings often: a change to the market only when the rating is new to it
         std::unique_lock lock(g_lock.quiet(), std::try_to_lock);
-        if (!lock.owns_lock() || !g_loaded)
+        if (!lock.owns_lock() || !market_active())
             return;
         std::string id = strip_game(r.driver().id());
         ss::Driver *d = g_state.driver(id);
