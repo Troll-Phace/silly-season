@@ -3,7 +3,7 @@
   "framework_version": "0.2.0-draft",
   "project_name": "Silly Season – Progressive Career",
   "default_branch": "main",
-  "issue_repository": null,
+  "issue_repository": "Troll-Phace/silly-season",
   "commands": {
     "verify": "native\\build.bat test",
     "tests": "native\\build.bat tests",
