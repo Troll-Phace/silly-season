@@ -17,6 +17,7 @@ struct Finish {
     uint32_t stat = 0; // the driver's stat id
     int position = 0;  // 1.., 0 when not classified
     uint32_t status = 0; // 1.1.3: the record's last word (+0xc): logged per round, its meaning still to be seen in game
+    uint32_t driver_key = 0;
 };
 using Round = std::vector<Finish>;
 
@@ -76,7 +77,7 @@ int read_round(uintptr_t round, Round &out, std::string &why)
             out.clear();
             return -1;
         }
-        out.push_back({key >> 16, pos + 1, u32(at + 0xc)});
+        out.push_back({key >> 16, pos + 1, u32(at + 0xc), key & 0xffff00ffu});
     }
     return 1;
 }
@@ -85,10 +86,9 @@ int read_round(uintptr_t round, Round &out, std::string &why)
 // the Addon Browser's rule being the launcher's APIs first. Each round's race is the results session with the most
 // classified drivers, the last of equals in the game's order (qualifying, when the round lists one, has as many), as
 // read_round() does. 1: read, 0: the call isn't there (an older core, an unproven build, off the flow thread), -1: bad
-int read_results_api(std::vector<Round> &rounds, std::string &why)
+int read_results_api(std::vector<Round> &rounds, std::string &why, const std::optional<career::Standings> &s)
 {
     rounds.clear();
-    std::optional<career::Standings> s = career::standings();
     if (!s)
         return 0;
     for (int r = 0; r < s->rounds; ++r) {
@@ -111,8 +111,7 @@ int read_results_api(std::vector<Round> &rounds, std::string &why)
                 best = &by_session[session];
                 best_session = session;
             }
-        // 1.1.52: each round's results sessions once in the log (number x cars): a sprint weekend's tell which
-        // number the sprint has, for sprints to count in a later version
+        // Log the GP selection independently of the points awarded across all sessions.
         static std::set<std::string> said;
         if (order.size() > 1) {
             std::string line = "season " + std::to_string(s->season_index) + " round " + std::to_string(r + 1) + ":";
@@ -144,11 +143,134 @@ int read_results_api(std::vector<Round> &rounds, std::string &why)
 
 inline const char *g_results_route = "none"; // which way the last read went, for the log
 
+// The launcher exposes stat ids. When two entrants share one, join their classified
+// finishes to the game's same round/session/position to recover the domain as well.
+std::optional<uint32_t> classified_key(uintptr_t season, const career::StandingsDriver &driver)
+{
+    uintptr_t rb = ptr(season + 0x2a8 + 0xd0);
+    size_t nr = count(rb, ptr(season + 0x2a8 + 0xd8), 0x20, 64);
+    std::optional<uint32_t> key;
+    for (size_t r = 0; r < nr && r < driver.rounds.size(); ++r) {
+        uintptr_t sb = ptr(rb + r * 0x20 + 8);
+        size_t ns = count(sb, ptr(rb + r * 0x20 + 16), 0x28, 16);
+        for (size_t s = 0; s < ns; ++s) {
+            uintptr_t session = sb + s * 0x28;
+            uint32_t sid = u32(session + 0x20);
+            uintptr_t begin = ptr(session + 8);
+            size_t n = count(begin, ptr(session + 16), 0x10, 64);
+            for (const auto &finish : driver.rounds[r].finishes) {
+                if (finish.session != sid) continue;
+                for (size_t i = 0; i < n; ++i) {
+                    uint32_t record[2];
+                    if (!rows::copy(record, begin + i * 0x10, sizeof record)) return {};
+                    if (record[0] >> 16 != driver.driver_stat || record[1] != uint32_t(finish.position - 1)) continue;
+                    uint32_t found = record[0] & 0xffff00ffu;
+                    if (key && *key != found) return {};
+                    key = found;
+                }
+            }
+        }
+    }
+    return key;
+}
+
+// Recover an omitted historical team from this weekend's own participant lists.
+// If sessions disagree, a single team's share of the combined round award is unknown.
+std::optional<uint32_t> weekend_team(uintptr_t season, size_t round, uint32_t key)
+{
+    uintptr_t wb = ptr(season + 0x288);
+    if (round >= count(wb, ptr(season + 0x290), 8, 64)) return {};
+    uintptr_t weekend = ptr(wb + round * 8);
+    if (!weekend) return {};
+    uintptr_t sb = ptr(weekend + 0x220);
+    size_t ns = count(sb, ptr(weekend + 0x228), 0xa0, 32);
+    std::optional<uint32_t> team;
+    for (size_t s = 0; s < ns; ++s) {
+        uintptr_t session = sb + s * 0xa0, begin = ptr(session + 0x20);
+        size_t n = count(begin, ptr(session + 0x28), rows::kSize, rows::kMaxRows);
+        for (size_t i = 0; i < n; ++i) {
+            uint32_t fields[4]; // driver, look, team, vehicle
+            uintptr_t entrant = begin + i * rows::kSize;
+            if (!rows::copy(fields, entrant + rows::kDriver, sizeof fields)) return {};
+            if ((fields[0] & 0xffff00ffu) != key || fields[2] >> 16 == 0x3fff || fields[3] >> 16 == 0x3fff) continue;
+            uint32_t found = fields[2] >> 16;
+            if (team && *team != found) return {};
+            team = found;
+        }
+    }
+    return team;
+}
+
+// Award records are {driver key, signed points}, grouped by session inside each weekend.
+// Read the complete table before publishing anything. An unreadable span is not a zero award.
+std::optional<career::Standings> read_awards(uintptr_t season, const std::vector<Round> &classified,
+                                            std::vector<uint32_t> *keys = nullptr)
+{
+    const uintptr_t table = season + 0x2a8;
+    struct Span { uintptr_t begin, end; };
+    auto span = [](uintptr_t at, size_t stride, size_t limit, Span &out, size_t &n) {
+        if (!rows::copy(&out, at, sizeof out)) return false;
+        n = count(out.begin, out.end, stride, limit);
+        return n || out.begin == out.end;
+    };
+    Span rounds;
+    size_t nr;
+    if (!span(table + 0x20, 0x20, 64, rounds, nr) || !nr) return {};
+    career::Standings out;
+    uintptr_t entity = reinterpret_cast<uintptr_t>(career::entity());
+    out.season_index = static_cast<int>(u32(ptr(entity + 0x1058) + 0x560));
+    std::map<uint32_t, career::StandingsDriver> drivers;
+    for (size_t r = 0; r < nr; ++r) {
+        Span sessions;
+        size_t ns;
+        if (!span(rounds.begin + r * 0x20 + 8, 0x28, 16, sessions, ns)) return {};
+        for (size_t s = 0; s < ns; ++s) {
+            Span records;
+            size_t n;
+            if (!span(sessions.begin + s * 0x28 + 8, 8, 128, records, n)) return {};
+            std::set<uint32_t> seen;
+            for (size_t i = 0; i < n; ++i) {
+                struct Award { uint32_t key; int32_t points; } a;
+                if (!rows::copy(&a, records.begin + 8 * i, sizeof a) ||
+                    a.points < -1000 || a.points > 1000 || !seen.insert(a.key & 0xffff00ffu).second) return {};
+                auto &d = drivers[a.key & 0xffff00ffu];
+                d.rounds.resize(r + 1);
+                d.rounds[r].points += a.points;
+                d.points += a.points;
+                out.rounds = static_cast<int>(r + 1);
+            }
+        }
+    }
+    if (drivers.empty()) return {};
+    for (const auto &round : classified)
+        for (const Finish &f : round) drivers.try_emplace(f.driver_key);
+    if (keys) keys->clear();
+    for (auto &[key, d] : drivers) {
+        d.driver_stat = key >> 16;
+        if (keys) keys->push_back(key);
+        out.drivers.push_back(std::move(d));
+    }
+    return out;
+}
+
 // every round the season has run so far; false when the standings can't be read or don't look right
-bool read_results(std::vector<Round> &rounds, std::string &why)
+bool read_results(std::vector<Round> &rounds, std::string &why, std::optional<career::Standings> *awards = nullptr,
+                  std::vector<uint32_t> *keys = nullptr)
 {
     // 1.1.52: the launcher's call first; the game's own layout only on a core without it
-    int api = read_results_api(rounds, why);
+    auto standings = career::standings();
+    int api = read_results_api(rounds, why, standings);
+    if (awards) {
+        if (standings) {
+            // Some cores include empty future weekends. Only a published result or award establishes a round.
+            int last = 0;
+            for (const auto &d : standings->drivers)
+                for (int r = 0; r < standings->rounds && r < static_cast<int>(d.rounds.size()); ++r)
+                    if (d.rounds[r].points || !d.rounds[r].finishes.empty()) last = std::max(last, r + 1);
+            standings->rounds = last;
+        }
+        *awards = std::move(standings);
+    }
     if (api != 0) {
         g_results_route = "the launcher's standings";
         return api > 0;
@@ -175,11 +297,13 @@ bool read_results(std::vector<Round> &rounds, std::string &why)
             break; // the first round not run yet: the season so far ends here
         if (got < 0) {
             why = "round " + std::to_string(r + 1) + ": " + w;
+            if (awards) *awards = read_awards(season, rounds, keys);
             rounds.clear();
             return false;
         }
         rounds.push_back(std::move(round));
     }
+    if (awards) *awards = read_awards(season, rounds, keys);
     return true;
 }
 

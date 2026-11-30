@@ -3498,6 +3498,7 @@ std::vector<SeatChange> start_new_season(State &st, const Settings &s, std::vect
     st.round_base = 0;
     st.results_read = 0;
     st.result_keys.clear();
+    st.championship = {};
     st.foreign_keys.clear();
     st.track_rounds = 0;
     st.deals.clear();
@@ -3735,6 +3736,22 @@ Value to_json(const State &st)
     v["rounds"] = st.rounds;
     v["round_base"] = st.round_base;
     v["results_read"] = st.results_read;
+    const auto &champ = st.championship;
+    if (champ.round || !champ.seats.empty()) {
+        Value c = Value::object();
+        c["round"] = champ.round;
+        for (const auto &[id, n] : champ.points) c["points"][id] = n;
+        for (const auto &[id, n] : champ.positions) c["positions"][id] = n;
+        for (const auto &[id, n] : champ.constructors) c["constructors"][id] = n;
+        Value seats = Value::array();
+        for (const auto &round : champ.seats) {
+            Value row = Value::object();
+            for (const auto &[id, team] : round) row[id] = team;
+            seats.push_back(std::move(row));
+        }
+        c["seats"] = std::move(seats);
+        v["championship"] = std::move(c);
+    }
     {
         Value rk = Value::array(), fk = Value::array(), sc = Value::array();
         for (uint32_t k : st.result_keys)
@@ -4056,6 +4073,22 @@ bool from_json(State &st, const Value &v)
     out.rounds = static_cast<int>(v["rounds"].as_int(24));
     out.round_base = static_cast<int>(v["round_base"].as_int(0));
     out.results_read = static_cast<int>(v["results_read"].as_int(0));
+    const auto &c = v["championship"];
+    auto &champ = out.championship;
+    champ.round = static_cast<int>(c["round"].as_int());
+    auto scores = [&](const char *key, auto &dest) {
+        if (auto rows = c[key].if_object())
+            for (const auto &[id, value] : *rows) dest[id] = static_cast<int>(value.as_int());
+    };
+    scores("points", champ.points);
+    scores("positions", champ.positions);
+    scores("constructors", champ.constructors);
+    if (auto rows = c["seats"].if_array(); rows && rows->size() <= 64)
+        for (const auto &row : *rows) {
+            auto &seats = champ.seats.emplace_back();
+            if (auto teams = row.if_object())
+                for (const auto &[id, team] : *teams) seats[id] = std::string(team.as_string());
+        }
     if (const json::Array *a = v["result_keys"].if_array())
         for (const Value &x : *a)
             out.result_keys.push_back(static_cast<uint32_t>(x.as_int()));

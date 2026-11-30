@@ -1143,6 +1143,15 @@ void results_before_the_first_race(::fake::Game &g, const json::Value &baseline)
         order.push_back(s.driver);
     ::fake::add_round(order); // another championship's race in the table the market reads
     ::fake::publish_standings();
+    std::vector<uint8_t> awards(8), session(0x28), round(0x20);
+    ::fake::put32(awards, 0, order.front() << 16);
+    ::fake::put32(awards, 4, 25);
+    ::fake::putp(session, 8, awards.data());
+    ::fake::putp(session, 16, awards.data() + awards.size());
+    ::fake::putp(round, 8, session.data());
+    ::fake::putp(round, 16, session.data() + session.size());
+    ::fake::putp(::fake::season, 0x2c8, round.data());
+    ::fake::putp(::fake::season, 0x2d0, round.data() + round.size());
     size_t from = ::fake::log_lines.size();
     c.load();
     c.enter_hub();
@@ -1151,9 +1160,12 @@ void results_before_the_first_race(::fake::Game &g, const json::Value &baseline)
     for (const auto &[id, d] : g_state.drivers)
         points += d.points;
     check(points == 0, "no driver has points before the first race: " + std::to_string(points));
+    check(g_ov.standings.empty(), "the foreign championship's award table is excluded too");
     check(::fake::Game::logged("the calendar hasn't run a race yet; left out", from) == 1, "and the log says so");
     check(std::any_of(g_ov.drivers.begin(), g_ov.drivers.end(), [](const UiDriver &u) { return u.player; }),
           "the player is on the Drivers list, marked as him");
+    ::fake::putp(::fake::season, 0x2c8, nullptr);
+    ::fake::putp(::fake::season, 0x2d0, nullptr);
     // his first real race counts as usual
     c.weekend();
     points = 0;
@@ -1739,6 +1751,7 @@ void sessions_before_the_race(::fake::Game &g, const json::Value &baseline)
     g.frames(2.5);
     check(g_state.round == 0 && g_state.results_read == 0 && player_starts() == 0,
           "qualifying in the table, the calendar still at round 1: no round run, no start (" + std::to_string(player_starts()) + ")");
+    check(g_ov.standings.empty(), "qualifying on its own awards no championship points");
     check(::fake::Game::logged("round 1 not over yet", from) == 1, "the log says it waits: " + ::fake::Game::last_line("not over yet"));
     // a sprint ends (its session says so): still not the race
     c.session_start();
@@ -2010,6 +2023,224 @@ void lights_out_counts_the_round(::fake::Game &g, const json::Value &baseline)
 
 // 1.1.52: the season's results from the launcher's own call (career::standings, career ops 8) before the game's layout
 std::string g_standings_json;
+int provide_standings(char *out, size_t cap, size_t *len)
+{
+    *len = g_standings_json.size();
+    if (cap < *len) return SWOFTY_TOO_SMALL;
+    std::memcpy(out, g_standings_json.data(), *len);
+    return SWOFTY_ASSET_OK;
+}
+
+void sprint_points(::fake::Game &g, const json::Value &baseline, bool api)
+{
+    begin(api ? "sprint championship points from the launcher" : "sprint championship points from awarded sessions");
+    std::string key = api ? "{sprint-api}" : "{sprint-fallback}";
+    Career c(g, baseline, "f1_career_2026", "f1_career_2026.driver_career:" + key, "oscar_piastri");
+    c.load();
+    c.enter_hub();
+    g.frames(2.5);
+    const std::string first = "lando_norris", second = "oscar_piastri";
+    auto cars = race_order(c);
+    uint32_t a = g.driver_stats.at(first), b = g.driver_stats.at(second);
+    std::vector<uint8_t> raw_round(0x20), raw_sessions(2 * 0x28), sprint(16), gp(16);
+    auto raw_session = [&](int index, std::vector<uint8_t> &bytes, int pa, int pb) {
+        ::fake::put32(bytes, 0, a << 16);
+        ::fake::put32(bytes, 4, pa);
+        ::fake::put32(bytes, 8, b << 16);
+        ::fake::put32(bytes, 12, pb);
+        ::fake::putp(raw_sessions, index * 0x28 + 8, bytes.data());
+        ::fake::putp(raw_sessions, index * 0x28 + 16, bytes.data() + bytes.size());
+    };
+    auto publish = [&](bool raced, int gp_first = 18) {
+        auto order = cars;
+        auto place = [&](uint32_t stat, int pos) {
+            std::iter_swap(std::find(order.begin(), order.end(), stat), order.begin() + pos - 1);
+        };
+        place(a, raced ? 2 : 1);
+        place(b, raced ? 4 : 8);
+        ::fake::sessions.clear();
+        ::fake::records.clear();
+        ::fake::add_round(order);
+        ::fake::publish_standings();
+        if (api) {
+            g_standings_json = R"({"season":0,"rounds":1,"drivers":[)";
+            for (size_t i = 0; i < order.size(); ++i) {
+                int pts = order[i] == a ? 8 + (raced ? gp_first : 0) : order[i] == b ? 1 + (raced ? 12 : 0) : 0;
+                std::string p = std::to_string(pts);
+                int rank = order[i] == a ? 1 : order[i] == b ? 2 : int(i) + 3;
+                g_standings_json += std::string(i ? "," : "") + R"({"driver":)" + std::to_string(order[i]) +
+                    R"(,"position":)" + std::to_string(rank) + R"(,"points":)" + p + R"(,"rounds":[{"points":)" + p +
+                    R"(,"finishes":[{"session":)" + (raced ? "15" : "99") + R"(,"position":)" +
+                    std::to_string(i + 1) + "}]}]}";
+            }
+            g_standings_json += "]}";
+            g.ops_t.standings = provide_standings;
+        } else {
+            raw_session(0, sprint, 8, 1);
+            raw_session(1, gp, gp_first, 12);
+            ::fake::putp(raw_round, 8, raw_sessions.data());
+            ::fake::putp(raw_round, 16, raw_sessions.data() + (raced ? 2 : 1) * 0x28);
+            ::fake::putp(::fake::season, 0x2c8, raw_round.data());
+            ::fake::putp(::fake::season, 0x2d0, raw_round.data() + raw_round.size());
+        }
+    };
+    auto displayed = [&](int pa, int pb) {
+        auto has = [&](const std::string &id, int pts) {
+            return std::any_of(g_ov.standings.begin(), g_ov.standings.end(),
+                [&](const UiStanding &row) { return row.id == id && row.points == pts; });
+        };
+        return has(first, pa) && has(second, pb) && std::any_of(g_ov.teams.begin(), g_ov.teams.end(),
+            [&](const UiTeam &t) { return t.id == g_state.driver(first)->team && t.points == pa + pb; });
+    };
+    c.session_start();
+    g.set_session(events::SessionType::sprint);
+    c.session_end();
+    publish(false);
+    c.enter_hub();
+    g.frames(2.5);
+    check(displayed(8, 1), "opening sprint before a GP: 8 and 1, constructor 9");
+    check(player_starts() == 0 && g_state.driver(first)->wins == 0 && g_state.driver(first)->podiums == 0,
+          "the sprint does not record a GP");
+    publish(true);
+    ++g.round;
+    visit(c, g);
+    check(displayed(26, 13) && player_starts() == 1, "GP and sprint: 26 and 13, constructor 39");
+    visit(c, g);
+    // A save from before championship snapshots: the GP's historical seats are still available.
+    g_state.championship = {};
+    c.unload();
+    c.load();
+    c.enter_hub();
+    g.frames(2.5);
+    check(displayed(26, 13), "load after the GP rebuilds an older save from its round teams");
+    publish(true, 15);
+    visit(c, g);
+    check(displayed(23, 13) && player_starts() == 1, "a correction reduces the awarded points once");
+    g.ops_t.standings = nullptr;
+    ::fake::putp(::fake::season, 0x2c8, nullptr);
+    ::fake::putp(::fake::season, 0x2d0, nullptr);
+    visit(c, g);
+    check(displayed(23, 13), "unavailable awards keep the last snapshot");
+    c.next_season();
+    visit(c, g);
+    check(g_state.championship.points.empty(), "season rollover clears championship scores");
+    c.unload();
+    end();
+}
+
+void shared_standings_stat(::fake::Game &g, const json::Value &baseline)
+{
+    begin("a created driver and a rival share a stat id on different constructors");
+    Career c(g, baseline, "f1_career_2026", "f1_career_2026.driver_career:{domains}", "oscar_piastri");
+    auto entrants = c.seats();
+    uint32_t stat = g.driver_stats.at("max_verstappen");
+    uint32_t custom = (stat << 16) | 1;
+    for (size_t at = 0; at < ::fake::rows.size(); at += rows::kSize)
+        if (rows::at<uint32_t>(::fake::rows, at + rows::kOrdinal) & rows::kHumanBit)
+            ::fake::put32(::fake::rows, at + rows::kDriver, custom);
+    ::fake::career_state.player_driver = custom;
+    c.load();
+    c.enter_hub();
+    g.frames(2.5);
+    std::vector<uint32_t> order;
+    for (const auto &e : entrants) order.push_back(e.human ? stat : e.driver);
+    ::fake::add_round(order);
+    ::fake::put32(::fake::sessions.back(), 0x20, 16);
+    g_standings_json = R"({"season":0,"rounds":1,"drivers":[)";
+    std::vector<uint8_t> awards(16), ses(0x28), round(0x20), weekend(0x238), session(0xa0);
+    for (size_t i = 0; i < entrants.size(); ++i) {
+        const auto &e = entrants[i];
+        uint32_t key = e.human ? custom : e.driver << 16;
+        ::fake::put32(::fake::records.back(), i * 0x10, key);
+        int score = e.human ? 8 : e.driver == stat ? 18 : 0;
+        if (score) {
+            size_t at = e.human ? 0 : 8;
+            ::fake::put32(awards, at, key);
+            ::fake::put32(awards, at + 4, score);
+        }
+        g_standings_json += std::string(i ? "," : "") + R"({"driver":)" + std::to_string(key >> 16) +
+            R"(,"points":)" + std::to_string(score) + R"(,"rounds":[{"points":)" + std::to_string(score) +
+            R"(,"finishes":[{"session":16,"position":)" + std::to_string(i + 1) + "}]}]}";
+    }
+    g_standings_json += "]}";
+    ::fake::publish_standings();
+    ::fake::putp(ses, 8, awards.data());
+    ::fake::putp(ses, 16, awards.data() + awards.size());
+    ::fake::putp(round, 8, ses.data());
+    ::fake::putp(round, 16, ses.data() + ses.size());
+    ::fake::putp(::fake::season, 0x2c8, round.data());
+    ::fake::putp(::fake::season, 0x2d0, round.data() + round.size());
+    ::fake::putp(session, 0x20, ::fake::rows.data());
+    ::fake::putp(session, 0x28, ::fake::rows.data() + ::fake::rows.size());
+    ::fake::putp(weekend, 0x220, session.data());
+    ::fake::putp(weekend, 0x228, session.data() + session.size());
+    ::fake::putp(::fake::weekends, 0, weekend.data());
+    ++g.round;
+    for (bool api : {true, false}) {
+        g.ops_t.standings = api ? provide_standings : nullptr;
+        g_state.championship = {};
+        visit(c, g);
+        const auto &ch = g_state.championship;
+        auto value = [](const auto &scores, const std::string &id) {
+            auto it = scores.find(id);
+            return it == scores.end() ? -1 : it->second;
+        };
+        check(value(ch.points, g_state.player) == 8 && value(ch.points, "max_verstappen") == 18 &&
+              value(ch.constructors, g_state.player_team) == 8 &&
+              value(ch.constructors, g_state.driver("max_verstappen")->team) == 18,
+              api ? "launcher: both rows and their historical constructors" : "fallback: both domain keys in one award session");
+    }
+    ::fake::putp(::fake::weekends, 0, nullptr);
+    ::fake::putp(::fake::season, 0x2c8, nullptr);
+    ::fake::putp(::fake::season, 0x2d0, nullptr);
+    c.unload();
+    end();
+}
+
+void championship_team_changes(::fake::Game &g, const json::Value &baseline)
+{
+    begin("weekend team attribution after a transfer and a simulated GP in My Team");
+    Career c(g, baseline, "f1_career_2025", "f1_career_2025.my_team:{awards}", "", SWOFTY_CAREER_MY_TEAM);
+    c.load();
+    c.enter_hub();
+    g.frames(2.5);
+    // No classification was ready at the first GP. Its later points must replace the displayed estimate.
+    ++g.round;
+    visit(c, g);
+    const int starts = g_state.driver("esteban_ocon")->starts;
+    check(starts == 1 && g_state.counted_as(1) == 's', "one simulated GP before official awards arrive");
+    const std::string previous = g_state.driver("esteban_ocon")->team;
+    check(c.game_moves("esteban_ocon", c.mate), "the two drivers exchange teams for round two");
+    const auto mate = std::to_string(g.driver_stats.at(c.mate));
+    const auto ocon = std::to_string(g.driver_stats.at("esteban_ocon"));
+    g_standings_json = R"({"season":0,"rounds":2,"drivers":[{"driver":9000,"position":1,"points":33,"rounds":[{"points":25},{"points":8}]},{"driver":)" +
+        mate + R"(,"position":2,"points":19,"rounds":[{"points":18},{"points":1}]},{"driver":)" +
+        ocon + R"(,"position":3,"points":8,"rounds":[{"points":2},{"points":6}]}]})";
+    g.ops_t.standings = provide_standings;
+    visit(c, g);
+    auto &ch = g_state.championship;
+    check(ch.points[g_state.player] == 33 && ch.constructors["#own"] == 57 && ch.constructors[previous] == 3,
+          "round-one GP and round-two sprint credited to the drivers' teams at each weekend");
+    check(g_state.driver("esteban_ocon")->starts == starts, "late awards and the next sprint do not replay the simulated start");
+    c.unload();
+    c.load();
+    c.enter_hub();
+    g.frames(2.5);
+    check(ch.constructors["#own"] == 57 && ch.constructors[previous] == 3, "team attribution survives a reload");
+    // An older save can lack the only evidence for one historical team. Driver corrections still publish.
+    ch.seats[0].erase(c.mate);
+    g_state.driver(c.mate)->race_team.clear();
+    auto at = g_standings_json.find(R"("points":33)");
+    g_standings_json.replace(at, 11, R"("points":31)");
+    visit(c, g);
+    check(ch.points[g_state.player] == 31 && ch.constructors["#own"] == 57 &&
+          ::fake::Game::logged("unresolved constructor in round 1") > 0,
+          "official driver total updates independently when a historical constructor is unresolved");
+    g.ops_t.standings = nullptr;
+    c.unload();
+    end();
+}
+
 void standings_from_the_launcher(::fake::Game &g)
 {
     begin("1.1.52: the season's results come from the launcher's standings call first");
@@ -2028,13 +2259,7 @@ void standings_from_the_launcher(::fake::Game &g)
         g_standings_json += std::string(i ? "," : "") + R"({"driver":)" + std::to_string(100 + i) + R"(,"position":)" +
                             std::to_string(i + 1) + R"(,"points":0,"rounds":[)" + rounds_of(i, true) + "]}";
     g_standings_json += "]}";
-    g.ops_t.standings = [](char *out, size_t cap, size_t *len) {
-        *len = g_standings_json.size();
-        if (cap < g_standings_json.size())
-            return int(SWOFTY_TOO_SMALL);
-        std::memcpy(out, g_standings_json.data(), g_standings_json.size());
-        return int(SWOFTY_ASSET_OK);
-    };
+    g.ops_t.standings = provide_standings;
     std::vector<game_data::Round> rounds;
     std::string why;
     bool read = game_data::read_results(rounds, why);
@@ -2474,6 +2699,10 @@ int main(int argc, char **argv)
     two_provisionals(g, baseline);
     continue_keeps_slot(g, baseline);
     standings_from_the_launcher(g);
+    sprint_points(g, baseline, true);
+    sprint_points(g, baseline, false);
+    shared_standings_stat(g, baseline);
+    championship_team_changes(g, baseline);
     lights_out_counts_the_round(g, baseline);
     track_attempts(g, baseline);
     banner_cursor();

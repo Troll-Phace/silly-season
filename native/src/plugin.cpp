@@ -1293,6 +1293,7 @@ struct RealSeat {
     int seat = 0;
     bool human = false;
     uint32_t look = kNoLook; // 1.1.3: the look the row dresses him in (its stat id; kNoLook when the row has none)
+    uint32_t driver_key = 0; // stat and domain, distinguishing a created driver from the stock driver
 };
 
 // history mode (history.inl). 1.1.3: a row holds the driver at +0x50 and his look at +0x54, each its own stat id
@@ -1417,6 +1418,7 @@ bool read_real_grid(std::vector<RealSeat> &out, std::string &why)
         if (teamless || !car || seat < 0 || seat > 1)
             continue; // a reserve, a free agent or a driver without a car
         RealSeat s{driver >> 16, team >> 16, seat, (ordinal & rows::kHumanBit) != 0, look};
+        s.driver_key = driver & 0xffff00ffu;
         if (!seats.insert({s.team, s.seat}).second) {
             why = "two drivers on one seat";
             return false;
@@ -2268,6 +2270,9 @@ int g_results_confirmed = 0;
 bool g_results_another = false;  // 1.1.3 (15 Nov): every round the market took (two or more) reads differently: another career's
 std::string g_results_said;      // the last outcome logged
 std::vector<game_data::Round> g_rounds; // 1.1.3: this visit's standings, this career's rows only
+std::optional<career::Standings> g_awards;
+std::vector<uint32_t> g_award_keys; // in driver order on the raw reader
+size_t g_awards_skip = 0;
 bool g_results_differ = false;   // 1.1.3: a round the market took reads differently now: another career's standings
 bool g_results_short = false;    // 1.1.3: the standings hold fewer rounds than the market took (maybe only for now)
 std::string g_results_differ_said, g_results_short_said;
@@ -2352,13 +2357,19 @@ uint32_t round_key(const game_data::Round &r, int scheme = 2)
 // against their fingerprints. 15 Nov: a round that reads differently is a correction unless every round taken does.
 void read_season_results()
 {
+    g_awards.reset();
+    g_award_keys.clear();
+    g_awards_skip = 0;
     g_results_rounds = -1;
     g_results_confirmed = 0;
     g_rounds.clear();
     g_results_differ = g_results_short = g_results_another = false;
     std::vector<game_data::Round> rounds;
     std::string why;
-    if (!game_data::read_results(rounds, why)) {
+    if (!game_data::read_results(rounds, why, &g_awards, &g_award_keys)) {
+        // Without classification fingerprints, only use awards for an already identified career.
+        if (g_state.season_index < 0 || !g_state.foreign_keys.empty() || !g_adopted_from.empty())
+            g_awards.reset();
         std::string said = "unread: " + why;
         if (said != g_results_said) {
             g_results_said = said;
@@ -2406,6 +2417,7 @@ void read_season_results()
                 "(this career's races count from round 1 whether the game adds them after these or replaces the table)",
                 rounds.size());
             rounds.clear();
+            g_awards.reset();
         }
     // the rounds the market took, against what the standings say now
     size_t check = std::min({rounds.size(), g_state.result_keys.size(), static_cast<size_t>(std::max(0, g_state.results_read))});
@@ -2460,8 +2472,113 @@ void read_season_results()
         confirmed = std::min(n, std::max(g_state.round, raced));
     }
     g_results_rounds = n;
+    g_awards_skip = skip;
     g_results_confirmed = confirmed;
     g_rounds = std::move(rounds);
+}
+
+// Called once the career/season identity is settled and before a late GP is replayed
+// with today's lineup. A missing historical seat must not turn into a guessed constructor.
+void refresh_championship(int season, int current)
+{
+    if (current < 1 || current > 64) return;
+    auto &champ = g_state.championship;
+    if (champ.seats.size() < size_t(current)) champ.seats.resize(current);
+    if (g_grid_valid_now && g_last_seats_owner == rows_owner()) {
+        auto &seats = champ.seats[current - 1];
+        auto capture = [&](const std::string &id, const std::string &team) {
+            if (!id.empty() && (current > champ.round || !seats.count(id))) seats[id] = team;
+        };
+        for (const auto &car : g_last_cars) capture(car.driver, car.team);
+        if (!g_own_team_name.empty()) {
+            capture(g_state.player, "#own");
+            capture(g_state.own_mate, "#own");
+        }
+    }
+    if (!g_awards || g_awards->season_index != season || g_awards->drivers.empty()) return;
+    if (!g_state.foreign_keys.empty() && !g_awards_skip) return;
+    const auto &s = *g_awards;
+    if (s.rounds < 1 || s.rounds > 64) return;
+    int end = s.rounds;
+    if (end > static_cast<int>(g_awards_skip) + current) return;
+    int last = end - static_cast<int>(g_awards_skip);
+    if (last < 1 || last < champ.round || (g_results_short && last < g_state.results_read)) return;
+    std::map<std::string, int> points, positions, teams;
+    bool complete = true, scored = false;
+    // Stat zero is both a real driver (Sainz) and the default before the human's row is read.
+    bool player_stat_known = g_player_stat != 0 || (g_last_seats_owner == rows_owner() &&
+        std::any_of(g_last_seats.begin(), g_last_seats.end(), [](const RealSeat &s) { return s.human && !s.driver; }));
+    const uintptr_t season_ptr = game_data::current_season();
+    std::optional<uint32_t> human_key;
+    bool shared_stat = false;
+    if (g_last_seats_owner == rows_owner())
+        for (const auto &seat : g_last_seats)
+            if (seat.human) human_key = seat.driver_key;
+            else if (seat.driver == g_player_stat) shared_stat = true;
+    std::map<uint32_t, int> counts;
+    for (const auto &d : s.drivers) ++counts[d.driver_stat];
+    for (size_t i = 0; i < s.drivers.size(); ++i) {
+        const auto &d = s.drivers[i];
+        bool needs_key = counts[d.driver_stat] > 1 || (shared_stat && d.driver_stat == g_player_stat);
+        std::optional<uint32_t> key;
+        if (i < g_award_keys.size()) key = g_award_keys[i];
+        else if (needs_key && season_ptr) key = game_data::classified_key(season_ptr, d);
+        bool player = player_stat_known && d.driver_stat == g_player_stat;
+        if (key && human_key) player = *key == *human_key;
+        if (needs_key && (!key || !human_key)) {
+            log("[silly-season] standings: cannot separate driver stat %u at position %d (%d points)",
+                d.driver_stat, d.position, d.points);
+            return;
+        }
+        std::string id = player && !g_state.player.empty()
+            ? g_state.player : known_driver(d.driver_stat);
+        if (id.empty()) id = "stat_" + std::to_string(d.driver_stat);
+        const auto *driver = g_state.driver(id);
+        int total = 0;
+        for (int r = 0; r < last; ++r) {
+            int award = d.points_in(static_cast<int>(g_awards_skip) + r + 1);
+            if (!award) continue;
+            scored = true;
+            total += award;
+            auto &seats = champ.seats[r];
+            if (!seats.count(id) || seats[id].empty()) {
+                std::string team;
+                if (!key && season_ptr && (!driver || size_t(r) >= driver->race_team.size() || driver->race_team[r].empty()))
+                    key = game_data::classified_key(season_ptr, d);
+                if (season_ptr && key)
+                    if (auto stat = game_data::weekend_team(season_ptr, g_awards_skip + r, *key)) {
+                        team = team_by_stat(*stat);
+                        if (!g_own_team_name.empty() && int(*stat) == human_team_stat()) team = "#own";
+                    }
+                if (team.empty() && !seats.count(id) && driver && size_t(r) < driver->race_team.size()) team = driver->race_team[r];
+                // Keep an explicit unknown for a historical round: backfilled races use today's team.
+                seats[id] = team;
+            }
+            if (seats.at(id).empty()) {
+                complete = false;
+                log("[silly-season] standings: unresolved constructor in round %d for driver stat %u", r + 1, d.driver_stat);
+            } else teams[seats[id]] += award;
+        }
+        if (points.count(id)) {
+            log("[silly-season] standings: two scored rows resolve to %s (driver stat %u)", id.c_str(), d.driver_stat);
+            return;
+        }
+        points[id] = g_awards_skip ? total : d.points;
+        if (!g_awards_skip && d.position > 0) positions[id] = d.position;
+    }
+    if (points.empty() || (!scored && !champ.round)) return;
+    for (const auto &[id, previous] : champ.points)
+        if (previous && !points.count(id)) return; // a partially published driver list
+    if (champ.round != last || champ.points != points)
+        log("[silly-season] standings: points from %s through round %d at Team HQ (calendar round %d)",
+            game_data::g_results_route, last, current);
+    champ.points = std::move(points);
+    champ.positions = std::move(positions);
+    champ.round = last;
+    if (complete) {
+        teams.try_emplace("#own", 0); // a verified zero table is distinct from no verified table
+        champ.constructors = std::move(teams);
+    }
 }
 
 void take_season_results();
@@ -3089,6 +3206,10 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
                 if (sc.year == st.year && sc.team == t.id && sc.driver == who && !who.empty())
                     next.seat[k].game = sc.state;
         }
+        if (!st.championship.constructors.empty()) {
+            auto it = st.championship.constructors.find(t.id);
+            now.points = it == st.championship.constructors.end() ? 0 : it->second;
+        }
         o.teams.push_back(std::move(now));
         o.grid.push_back(std::move(next));
     }
@@ -3103,9 +3224,16 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
         UiTeam own{"#own", g_own_team_name, "MYT", "", 0x5E5CE6, 0, own_points, 0, {}, ""};
         own.seat[0] = {dname(st.player), false, true, st.player};
         own.seat[1] = {st.own_mate.empty() ? std::string() : dname(st.own_mate), false, false, st.own_mate};
+        if (!st.championship.constructors.empty()) {
+            auto it = st.championship.constructors.find("#own");
+            own.points = it == st.championship.constructors.end() ? 0 : it->second;
+            own_points = own.points;
+        }
         o.teams.push_back(own);
         o.grid.push_back(own);
-        // the constructors' order with it
+    }
+    if (own_team || !st.championship.constructors.empty()) {
+        // The displayed order uses the points shown for each constructor.
         std::vector<std::pair<int, size_t>> order;
         for (size_t i = 0; i < o.teams.size(); ++i)
             order.push_back({o.teams[i].points, i});
@@ -3309,6 +3437,7 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
             c.contract = d.contract;
             c.clause = d.clause_rank;
             c.points = d.points;
+            if (auto it = st.championship.points.find(id); it != st.championship.points.end()) c.points = it->second;
             c.wins = d.wins;
             c.podiums = d.podiums;
             c.starts = d.starts;
@@ -3434,6 +3563,12 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
             c.budget = t.budget;
             c.rank = ss::team_rank(st, t.id);
             c.points = t.points;
+            for (const auto &row : o.teams)
+                if (row.id == t.id) {
+                    c.rank = row.rank;
+                    c.points = row.points;
+                    break;
+                }
             for (int k = 0; k < 2; ++k) {
                 c.now_id[k] = t.seats[static_cast<size_t>(k)];
                 c.now[k] = c.now_id[k].empty() ? std::string() : dname(c.now_id[k]);
@@ -3576,13 +3711,14 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
             }
         };
         for (const auto &[id, d] : st.drivers) {
-            if (d.starts <= 0)
+            const auto official = st.championship.points.find(id);
+            if (st.championship.points.empty() ? d.starts <= 0 : official == st.championship.points.end())
                 continue;
             UiStanding u;
             u.id = id;
             u.name = dname(id);
             team_look(d, u.code, u.col);
-            u.points = d.points;
+            u.points = official == st.championship.points.end() ? d.points : official->second;
             u.wins = d.wins;
             u.podiums = d.podiums;
             u.starts = d.starts;
@@ -3592,7 +3728,24 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
                     u.last.insert(u.last.begin(), d.race_pos[i]);
             o.standings.push_back(std::move(u));
         }
-        std::sort(o.standings.begin(), o.standings.end(), [](const UiStanding &a, const UiStanding &b) {
+        // My Team can supply a created player who has no driver record in the simulated market.
+        for (const auto &[id, points] : st.championship.points) {
+            if (st.driver(id)) continue;
+            UiStanding row;
+            row.id = id;
+            row.points = points;
+            row.player = id == st.player;
+            row.name = row.player ? st.player_name : dname(id);
+            if (own_team && row.player) {
+                row.code = "MYT";
+                row.col = 0x5E5CE6;
+            }
+            o.standings.push_back(std::move(row));
+        }
+        std::sort(o.standings.begin(), o.standings.end(), [&](const UiStanding &a, const UiStanding &b) {
+            const auto &order = st.championship.positions;
+            if (order.size() == st.championship.points.size() && !order.empty() && order.at(a.id) != order.at(b.id))
+                return order.at(a.id) < order.at(b.id);
             return a.points != b.points ? a.points > b.points : a.wins != b.wins ? a.wins > b.wins : a.podiums > b.podiums;
         });
 
@@ -4507,6 +4660,7 @@ void on_hub()
             ss::season_preview(g_state, s);
         }
         // the game's results, each round once: those behind the market now, those ahead with their round
+        refresh_championship(pos->season_index, pos->round);
         take_season_results();
         if (g_results_rounds < 0 && !g_results.empty() && g_state.counted_as(g_state.round + 1) == '-') {
             // the telemetry's results, when no standings could be read: the next round's

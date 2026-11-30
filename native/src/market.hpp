@@ -217,6 +217,12 @@ struct RatingChange {
 };
 
 struct State {
+    // Presentation data from the championship. Race simulation and awards use their own counters.
+    struct Championship {
+        int round = 0;
+        std::map<std::string, int> points, positions, constructors;
+        std::vector<std::map<std::string, std::string>> seats;
+    } championship;
     int schema = 1;
     // 1.1.3 (15 Nov): goes up by one with every save written: of two copies of one career (the career data and the
     // storage), the higher is the newer. 0: a save from before 1.1.3, taken as before.
