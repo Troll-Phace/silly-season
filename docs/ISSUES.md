@@ -6,3 +6,5 @@ No write authority to the upstream repository; issue_repository is null. Keep ve
 - PC-03 medium bug: team names and codes/colors not consistently era-aware. Done: synthetic historical mappings and overlay previews pass. Phase PC4.
 - PC-04 high test: year transitions and final historical-year handoff. Done: boundary fixtures and non-Progressive suite pass. Phase PC5.
 
+
+PC1 triage evidence for PC-01 through PC-03 is in [the readiness investigation](PC1.md). PC-01 is reproduced and its PC2 fix is blocked pending a verified provider completion or snapshot contract covering resume and slot changes. PC-02 is reproduced in both synthetic save copies and on synthetic reload. PC-03 has two causes: a stale year selects modern team labels, and historical setup retains the baseline colors even when the year is correct. The existing PC3 and PC4 acceptance criteria still apply.

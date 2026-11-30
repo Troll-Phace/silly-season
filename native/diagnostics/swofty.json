@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "id": "local.silly-season-year-probe",
+  "name": "Silly Season Year Diagnostic",
+  "version": "1.0.0",
+  "author": "Silly Season local fork",
+  "description": "Logs the Swofty career context and reported season year during EA career testing.",
+  "license": "MIT",
+  "kind": ["native"],
+  "category": "career",
+  "compat": {"game": "f1_25", "launcher": ">=1.10.15"},
+  "operations": {"native": [{"dll": "native/year_probe.dll"}]}
+}
