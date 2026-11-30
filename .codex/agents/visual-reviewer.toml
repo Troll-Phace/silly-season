@@ -1,5 +1,7 @@
 name = "visual-reviewer"
 description = "Review native F7 SVG overlay previews for historical branding and layout."
+model = "gpt-6.2-astra"
+model_reasoning_effort = "low"
 sandbox_mode = "read-only"
 developer_instructions = """Read DESIGN_SYSTEM.md and compare SVG preview evidence with the intended year. Check names, codes, colors, contrast, readability, cramped layout and locale. Distinguish synthetic preview from actual game smoke."""
 

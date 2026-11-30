@@ -1,3 +1,7 @@
+# Fork build 1.1.52+standings.2.f2.1.branding.1
+
+- Progressive F7 and banner branding now follow the active career’s reported season. Verified on an existing EA 2017 save. The optional year diagnostic records what the launcher reports at load and Team HQ. [Fork PR #2](https://github.com/Troll-Phace/silly-season/pull/2)
+
 # 1.1.52
 
 - **The season's results come from the launcher's own standings** (`career::standings()`, launcher 1.10.0 or later), as the Addon Browser now asks addons to use the launcher's APIs. On an older launcher the game's own standings are read as before. The log says which way they came (`results: from ...`).

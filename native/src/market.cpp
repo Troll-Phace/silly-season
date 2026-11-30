@@ -774,7 +774,7 @@ void refresh_from_baseline(State &st, const Value &baseline)
         if (d.home.empty() && !d.regen)
             d.home = std::string(b["home"].as_string());
         draw_traits(st.seed, st.year, d);
-        if (d.reserve_of.empty() && !d.regen)
+        if (d.reserve_of.empty() && !d.regen && (!st.real || d.team.empty()))
             d.reserve_of = std::string(career["reserves"][id].as_string());
         if (d.salary <= 0 && !d.team.empty())
             d.salary = estimate_salary(d, st.team(d.team));
@@ -895,6 +895,50 @@ void sync_grid(State &st, const std::vector<GridCar> &shown)
     }
 }
 
+void observe_historical_lineup(State &st, const std::vector<GridCar> &cars, int round, bool follows_schedule)
+{
+    if (!st.real || cars.empty() || round < 1 || round > st.rounds || round < st.historical_lineup_round)
+        return;
+    const bool had_lineup = st.historical_lineup_round > 0;
+    st.historical_lineup_round = round;
+    st.historical_lineup_diverged |= !follows_schedule;
+    for (const GridCar &car : cars) {
+        const Team *team = st.team(car.team);
+        if (!team || car.human || car.driver.empty() || car.seat < 0 || car.seat > 1)
+            continue;
+        const std::string &former = team->seats[static_cast<size_t>(car.seat)];
+        if (former.empty() || former == car.driver)
+            continue;
+        const Driver *driver = st.driver(car.driver);
+        // A team's two rows can switch order without changing its lineup.
+        if (driver && driver->team == team->id)
+            continue;
+        const auto planned = std::find_if(st.real_changes.begin(), st.real_changes.end(), [&](const State::RealChange &change) {
+            return change.team == team->id && change.seat == car.seat && change.out == former &&
+                   change.in == car.driver && (change.round == round || (round == 1 && change.round == 2));
+        });
+        // Starting from a saved weekend is a baseline observation. Opening stand-ins still get their story.
+        if (!had_lineup && !(round == 1 && follows_schedule && planned != st.real_changes.end() && !planned->told))
+            continue;
+        if (planned != st.real_changes.end())
+            planned->told = true;
+        const std::string previous_team = driver ? driver->team : std::string();
+        const std::string name = driver_name(st, car.driver), replaced = driver_name(st, former);
+        add_move(st, round, car.driver, previous_team, team->id, "lineup");
+        add_news(st, round, "lineup",
+                 [&](text::Lang l) {
+                     return team->name + (l.es ? " CAMBIA SU ALINEACIÓN" : " CHANGES ITS LINEUP");
+                 },
+                 [&](text::Lang l) {
+                     return l.es ? name + " ocupa el asiento de " + replaced + " en " + team->name + " en la ronda " +
+                                       std::to_string(round) + "."
+                                 : name + " takes " + replaced + "'s seat at " + team->name + " for round " +
+                                       std::to_string(round) + ".";
+                 }, true);
+        tag_news(st, car.driver, team->id, previous_team);
+    }
+}
+
 void observe_rating(State &st, std::string_view driver, int stat, float v)
 {
     Driver *d = st.driver(driver);
@@ -913,24 +957,33 @@ void observe_rating(State &st, std::string_view driver, int stat, float v)
 void record_result(State &st, std::string_view driver, int position, int round)
 {
     Driver *d = st.driver(driver);
-    // the player counts even in his own My Team team, which the model doesn't hold (the awards)
-    if (!d || (d->team.empty() && (d->id != st.player || st.player.empty()) && (d->id != st.own_mate || st.own_mate.empty())))
+    if (!d)
         return;
+    if (round <= 0)
+        round = st.round + 1;
+    const std::string *historical_team = nullptr;
+    if (auto learned = st.historical_race_teams.find(round); learned != st.historical_race_teams.end()) {
+        if (auto entry = learned->second.find(driver); entry != learned->second.end())
+            historical_team = &entry->second;
+    }
+    // A historical classification can include a driver who has since left the grid.
+    if (!historical_team && d->team.empty() && (d->id != st.player || st.player.empty()) &&
+        (d->id != st.own_mate || st.own_mate.empty()))
+        return;
+    const std::string &raced_for = historical_team ? *historical_team : d->team;
     static const int points[] = {25, 18, 15, 12, 10, 8, 6, 4, 2, 1};
     int pts = position >= 1 && position <= 10 ? points[position - 1] : 0;
     // the race, for the team-mate duel: where he finished and for whom
-    if (round <= 0)
-        round = st.round + 1;
     if (st.counted_as(round) == '-')
         st.count_round(round, 't'); // 1.1.3 (15 Nov): the round is counted (simulate_race marks its own)
     if (round >= 1 && round <= 40) {
         size_t i = static_cast<size_t>(round - 1);
-        if (d->race_pos.size() <= i) {
+        if (d->race_pos.size() <= i)
             d->race_pos.resize(i + 1, 0);
+        if (d->race_team.size() <= i)
             d->race_team.resize(i + 1);
-        }
         d->race_pos[i] = position >= 1 ? position : -1;
-        d->race_team[i] = d->team.empty() ? std::string("#own") : d->team;
+        d->race_team[i] = !historical_team && raced_for.empty() ? std::string("#own") : raced_for;
     }
     if (d->starts == 0)
         d->value_start = value(*d);
@@ -938,10 +991,10 @@ void record_result(State &st, std::string_view driver, int position, int round)
     d->starts += 1;
     d->wins += position == 1 ? 1 : 0;
     d->podiums += position >= 1 && position <= 3 ? 1 : 0;
-    if (d->team.empty())
+    Team *raced_team = raced_for.empty() ? nullptr : st.team(raced_for);
+    if (!raced_team)
         return;
-    if (Team *t = st.team(d->team))
-        t->points += pts;
+    raced_team->points += pts;
     // expected finish from the driver's value among the grid
     int better = 0, total = 0;
     float mine = d->overall();
@@ -949,7 +1002,7 @@ void record_result(State &st, std::string_view driver, int position, int round)
         for (const std::string &who : t.seats)
             if (const Driver *o = st.driver(who)) {
                 ++total;
-                if (o->overall() + 0.5f * (t.performance - 70.0f) > mine + 0.5f * (st.team(d->team)->performance - 70.0f))
+                if (o->overall() + 0.5f * (t.performance - 70.0f) > mine + 0.5f * (raced_team->performance - 70.0f))
                     ++better;
             }
     // 1.1.3: his car broke down in this round (the game's telemetry said so): the start counts, his form stays. The
@@ -1878,73 +1931,81 @@ std::string exit_fate(State &st, const Settings &s, Rng &r, const std::string &i
     return {};
 }
 
+const Driver *midseason_replacement(const State &st, const Settings &s, Rng &r, int round, const Team &t, int k,
+                                    const HistoricalSeatProtection *protection = nullptr)
+{
+    if (st.locked(t, k, s) || (protection && protection->seats.count({t.id, k})))
+        return nullptr;
+    const Driver *d = st.driver(t.seats[static_cast<size_t>(k)]);
+    const Driver *mate = st.driver(t.seats[static_cast<size_t>(1 - k)]);
+    if (!d || !mate || d->kind == "legend" || (protection && protection->drivers.count(d->id)))
+        return nullptr;
+    bool covered = std::any_of(st.standins.begin(), st.standins.end(),
+                               [&](const State::Standin &sb) { return sb.team == t.id; });
+    if (covered)
+        return nullptr; // no sacking while a reserve covers a seat of this team
+    bool struggling = d->form <= -0.20f && value(*d) < value(*mate) - 2.5f;
+    // a title push has no patience; a rebuild or a youth team gives a driver time
+    const std::string plan = s.strategies ? t.strategy : std::string("contend");
+    double patience = plan == "title"                        ? t.patience * 0.6
+                      : plan == "rebuild" || plan == "youth" ? std::min(1.0, t.patience + 0.25)
+                                                             : t.patience;
+    bool family = t.junior || std::any_of(st.teams.begin(), st.teams.end(), [&](const Team &x) {
+        return x.active && &x != &t && x.junior && x.family == t.family;
+    });
+    // a family swaps its drivers between its two teams first (sister_swap, from a third of the season)
+    if (family && s.living && round < st.rounds * 0.60)
+        return nullptr;
+    // 1.1.5: calibrated against 2015-2025 (about one permanent change a season); a family with a second team or an
+    // academy is quicker to swap (Red Bull)
+    double base = s.intensity == Intensity::chaos ? 0.70 : s.intensity == Intensity::lively ? 0.58 : 0.47;
+    if (!struggling || !r.chance(std::min(0.9, base * (1.0 - patience) * (family ? 1.5 : 1.0))))
+        return nullptr;
+    // the replacement: the team's own junior or reserve first, then the best free driver. Only a driver the
+    // game takes for a race seat now: a reserve (a team, no seat) or a driver without a career row is refused
+    const Driver *in = nullptr;
+    float best = -1e9f;
+    for (const auto &[id, c] : st.drivers) {
+        if (!c.team.empty() || c.retired || c.retiring || c.id == st.player || c.kind == "player" || st.shielded(c.id))
+            continue;
+        // 1.1.5: not a driver another team has just sacked (with two changes a season, the game turning both
+        // down would put him back in his old seat with the other change's contract)
+        if (c.released)
+            continue;
+        if (c.kind == "legend" && !s.legends)
+            continue;
+        if (!st.seatable(c.id) || (protection && protection->drivers.count(c.id)))
+            continue;
+        if (std::any_of(st.standins.begin(), st.standins.end(),
+                        [&](const State::Standin &sb) { return sb.in == c.id; }))
+            continue; // already in a car, standing in
+
+        // phase 6: the team's reserve and its academy drivers are first in line
+        float sc = value(c) + static_cast<float>(r.normal() * 2.0);
+        if (s.academies)
+            sc += (reserve_for(st, t) == c.id ? 8.0f : 0.0f) + (in_academy(t, c) ? 7.0f : 0.0f);
+        else
+            sc += c.academy == t.family ? 6.0f : 0.0f;
+        if (sc > best) {
+            best = sc;
+            in = &c;
+        }
+    }
+    return in;
+}
+
 void midseason(State &st, const Settings &s, Rng &r, int round)
 {
     if (st.midseason_moves >= midseason_cap(s.intensity))
         return;
-    // 1.1.5: calibrated against 2015-2025 (about one permanent change a season); a family with a second team or an
-    // academy is quicker to swap (Red Bull)
-    double base = s.intensity == Intensity::chaos ? 0.70 : s.intensity == Intensity::lively ? 0.58 : 0.47;
     for (Team &t : st.teams) {
         if (st.midseason_moves >= midseason_cap(s.intensity))
             break;
         for (int k = 0; k < 2; ++k) {
-            if (st.locked(t, k, s))
-                continue;
-            Driver *d = st.driver(t.seats[static_cast<size_t>(k)]);
-            const Driver *mate = st.driver(t.seats[static_cast<size_t>(1 - k)]);
-            if (!d || !mate || d->kind == "legend")
-                continue;
-            bool covered = std::any_of(st.standins.begin(), st.standins.end(),
-                                       [&](const State::Standin &sb) { return sb.team == t.id; });
-            if (covered)
-                continue; // no sacking while a reserve covers a seat of this team
-            bool struggling = d->form <= -0.20f && value(*d) < value(*mate) - 2.5f;
-            // a title push has no patience; a rebuild or a youth team gives a driver time
-            const std::string plan = s.strategies ? t.strategy : std::string("contend");
-            double patience = plan == "title"                        ? t.patience * 0.6
-                              : plan == "rebuild" || plan == "youth" ? std::min(1.0, t.patience + 0.25)
-                                                                     : t.patience;
-            bool family = t.junior || std::any_of(st.teams.begin(), st.teams.end(), [&](const Team &x) {
-                return x.active && &x != &t && x.junior && x.family == t.family;
-            });
-            // a family swaps its drivers between its two teams first (sister_swap, from a third of the season)
-            if (family && s.living && round < st.rounds * 0.60)
-                continue;
-            if (!struggling || !r.chance(std::min(0.9, base * (1.0 - patience) * (family ? 1.5 : 1.0))))
-                continue;
-            // the replacement: the team's own junior or reserve first, then the best free driver. Only a driver the
-            // game takes for a race seat now: a reserve (a team, no seat) or a driver without a career row is refused
-            const Driver *in = nullptr;
-            float best = -1e9f;
-            for (const auto &[id, c] : st.drivers) {
-                if (!c.team.empty() || c.retired || c.retiring || c.id == st.player || c.kind == "player" || st.shielded(c.id))
-                    continue;
-                // 1.1.5: not a driver another team has just sacked (with two changes a season, the game turning both
-                // down would put him back in his old seat with the other change's contract)
-                if (c.released)
-                    continue;
-                if (c.kind == "legend" && !s.legends)
-                    continue;
-                if (!st.seatable(c.id))
-                    continue;
-                if (std::any_of(st.standins.begin(), st.standins.end(),
-                                [&](const State::Standin &sb) { return sb.in == c.id; }))
-                    continue; // already in a car, standing in
-
-                // phase 6: the team's reserve and its academy drivers are first in line
-                float sc = value(c) + static_cast<float>(r.normal() * 2.0);
-                if (s.academies)
-                    sc += (reserve_for(st, t) == c.id ? 8.0f : 0.0f) + (in_academy(t, c) ? 7.0f : 0.0f);
-                else
-                    sc += c.academy == t.family ? 6.0f : 0.0f;
-                if (sc > best) {
-                    best = sc;
-                    in = &c;
-                }
-            }
+            const Driver *in = midseason_replacement(st, s, r, round, t, k);
             if (!in)
                 continue;
+            Driver *d = st.driver(t.seats[static_cast<size_t>(k)]);
             std::string out_id = d->id, in_id = in->id;
             // a reserve called up for good leaves his reserve role open (the teams sign again when the grid is final);
             // the change remembers whose reserve he was, in case the game turns it down
@@ -2658,6 +2719,8 @@ void real_round(State &st, const Settings &s, Rng &r, int at, double progress)
         if (m.driver == st.player)
             continue; // the player's own career is his to write
         int stage = at >= m.official_at ? 3 : at >= m.talks_at ? 2 : at >= m.rumour_at ? 1 : 0;
+        if (st.historical_lineup_round)
+            stage = std::min(stage, 2); // the live career confirms next year's lineup
         if (stage > m.done) {
             // one step at a time, so each step makes its own news (a missed visit catches up quietly)
             for (int to = m.done + 1; to <= stage; ++to)
@@ -2666,7 +2729,7 @@ void real_round(State &st, const Settings &s, Rng &r, int at, double progress)
     }
     // the real season's stand-ins and swaps, told before their race
     for (State::RealChange &c : st.real_changes) {
-        if (c.told || c.round != at + 1)
+        if (st.historical_lineup_round || c.told || c.round != at + 1)
             continue;
         c.told = true;
         const Team *t = st.team(c.team);
@@ -2682,6 +2745,10 @@ void real_round(State &st, const Settings &s, Rng &r, int at, double progress)
 
 void real_finalise(State &st, const Settings &s, Rng &r)
 {
+    if (st.historical_lineup_round) {
+        season_review(st, s);
+        return;
+    }
     // whatever wasn't told yet is official now
     for (State::RealMove &m : st.real_moves)
         if (m.driver != st.player)
@@ -2723,6 +2790,10 @@ void real_season(State &st, const RealSeason &now, const RealSeason *next, const
 {
     st.real = next != nullptr;
     st.year = now.year;
+    st.historical_lineup_round = 0;
+    st.historical_lineup_diverged = false;
+    st.historical_replacement_attempt = 0;
+    st.historical_replacement_confirmed = 0;
     st.real_moves.clear();
     st.real_changes.clear();
     st.real_next.clear();
@@ -3029,6 +3100,58 @@ void scout_news(State &st, const Settings &s, int round, double progress)
 #include "phase6.inl"
 // 1.1.0, from player reports: refused seats at the new season, observer careers (My Team)
 #include "phase7.inl"
+
+std::optional<HistoricalReplacement> propose_historical_replacement(State &st, const Settings &s,
+                                                                      const HistoricalSeatProtection &protection)
+{
+    if (!st.real || !st.historical_lineup_round || st.observer || !s.midseason || !st.game_rows_known ||
+        st.round < 1 || st.round >= st.rounds || st.counted_as(st.round) != 't' ||
+        st.historical_replacement_attempt >= st.round || st.midseason_moves >= midseason_cap(s.intensity))
+        return {};
+    // Apply the same campaign window as the regular mid-season market.
+    const double progress = static_cast<double>(st.round) / st.rounds;
+    if (progress < 0.25 || st.round > std::ceil(st.rounds * 0.65))
+        return {};
+    st.historical_replacement_attempt = st.round;
+    StateRng sr(st);
+    for (const Team &team : st.teams) {
+        if (!team.active)
+            continue;
+        for (int seat = 0; seat < 2; ++seat)
+            if (const Driver *incoming = midseason_replacement(st, s, sr.r, st.round, team, seat, &protection))
+                return HistoricalReplacement{{team.id, seat, incoming->id, "midseason"},
+                                             team.seats[static_cast<size_t>(seat)], st.round};
+    }
+    return {};
+}
+
+void confirm_historical_replacement(State &st, const HistoricalReplacement &proposal)
+{
+    const SeatChange &change = proposal.change;
+    const Team *team = st.team(change.team);
+    if (!st.real || proposal.after_round != st.historical_replacement_attempt || proposal.after_round != st.round ||
+        proposal.after_round <= st.historical_replacement_confirmed || !team || change.seat < 0 || change.seat > 1 ||
+        team->seats[static_cast<size_t>(change.seat)] != proposal.outgoing)
+        return;
+    st.historical_replacement_confirmed = proposal.after_round;
+    st.historical_lineup_diverged = true;
+    ++st.midseason_moves;
+    if (Driver *outgoing = st.driver(proposal.outgoing)) {
+        outgoing->released = true;
+        outgoing->contract = 0;
+    }
+    if (Driver *incoming = st.driver(change.driver)) {
+        incoming->contract = st.year;
+        incoming->form = 0;
+        incoming->reserve_of.clear();
+        for (Team &entry : st.teams)
+            if (entry.reserve == incoming->id)
+                entry.reserve.clear();
+    }
+    for (Deal &deal : st.deals)
+        if (deal.driver == proposal.outgoing && deal.team == change.team && deal.stage != Stage::official)
+            deal.stage = Stage::collapsed;
+}
 
 void complete_round(State &st, const Settings &s, int round, int rounds)
 {
@@ -3580,7 +3703,10 @@ std::vector<SeatChange> take_pending(State &st)
 
 std::map<std::string, std::array<std::string, 2>> projected_grid(const State &st, const Settings &s)
 {
-    if (st.finalised)
+    const bool live_historical = st.real && st.historical_lineup_round > 0;
+    if (live_historical && !st.historical_lineup_diverged)
+        return st.real_next;
+    if (st.finalised && !live_historical)
         return st.next_grid;
     // only what is settled: locked seats, official and agreed deals, and contracts that run on
     std::map<std::string, std::array<std::string, 2>> g;
@@ -3942,6 +4068,16 @@ Value to_json(const State &st)
     for (const auto &[team, pair] : st.next_grid)
         next[team] = Value::array({pair[0], pair[1]});
     v["real"] = st.real;
+    if (st.historical_lineup_round)
+        v["historical_lineup_round"] = st.historical_lineup_round;
+    if (st.historical_lineup_diverged)
+        v["historical_lineup_diverged"] = true;
+    if (st.historical_replacement_attempt)
+        v["historical_replacement_attempt"] = st.historical_replacement_attempt;
+    if (st.historical_replacement_confirmed)
+        v["historical_replacement_confirmed"] = st.historical_replacement_confirmed;
+    if (st.verified_handoff_year)
+        v["verified_handoff_year"] = st.verified_handoff_year;
     Value &real_moves = v["real_moves"];
     real_moves = Value::array();
     for (const State::RealMove &m : st.real_moves)
@@ -4305,6 +4441,18 @@ bool from_json(State &st, const Value &v)
         for (const auto &[team, pair] : *next)
             out.next_grid[std::string(team)] = {std::string(pair[0].as_string()), std::string(pair[1].as_string())};
     out.real = v["real"].as_bool();
+    const auto lineup_round = v["historical_lineup_round"].as_int();
+    if (out.real && lineup_round >= 1 && lineup_round <= out.rounds && lineup_round <= 64) {
+        out.historical_lineup_round = static_cast<int>(lineup_round);
+        out.historical_lineup_diverged = v["historical_lineup_diverged"].as_bool();
+        const auto attempted = v["historical_replacement_attempt"].as_int();
+        const auto confirmed = v["historical_replacement_confirmed"].as_int();
+        if (attempted >= 1 && attempted <= out.round)
+            out.historical_replacement_attempt = static_cast<int>(attempted);
+        if (confirmed >= 1 && confirmed <= out.historical_replacement_attempt)
+            out.historical_replacement_confirmed = static_cast<int>(confirmed);
+    }
+    out.verified_handoff_year = static_cast<int>(v["verified_handoff_year"].as_int());
     if (const json::Array *moves = v["real_moves"].if_array())
         for (const Value &o : *moves)
             out.real_moves.push_back({std::string(o["driver"].as_string()), std::string(o["from"].as_string()),
@@ -4537,7 +4685,7 @@ std::string report_contracts(const State &st, const Settings &s)
 std::string report_grid(const State &st, const Settings &s)
 {
     auto g = projected_grid(st, s);
-    std::string out = text::h_grid(L(s), st.year + 1, st.finalised) + "\n";
+    std::string out = text::h_grid(L(s), st.year + 1, st.finalised && !(st.real && st.historical_lineup_round)) + "\n";
     for (const Team &t : st.teams) {
         if (!t.active)
             continue;
@@ -4580,7 +4728,7 @@ std::vector<NewsItem> take_breaking(State &st, size_t max)
         if (n.id <= st.banner_news)
             continue;
         bool breaking = n.official && (n.kind == "official" || n.kind == "retirement" || n.kind == "sacking" ||
-                                       n.kind == "standin" || n.kind == "staff" || n.kind == "clause" ||
+                                       n.kind == "standin" || n.kind == "lineup" || n.kind == "staff" || n.kind == "clause" ||
                                        n.kind == "press" || n.kind == "talents" || n.kind == "f2" || n.kind == "deadline" ||
                                        n.kind == "media" || n.kind == "swap" || n.kind == "principal" || n.kind == "farewell");
         breaking = breaking && n.body.find('\n') == std::string::npos;

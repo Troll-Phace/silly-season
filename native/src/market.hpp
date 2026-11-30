@@ -254,6 +254,8 @@ struct State {
     // the game's results waiting for their round in complete_round (round -> driver ids and positions): each round's
     // results go in before that round's market decisions. Not saved.
     std::map<int, std::vector<std::pair<std::string, int>>> incoming;
+    // Transient constructor evidence for already classified rounds with a different race lineup.
+    std::map<int, std::map<std::string, std::string, std::less<>>> historical_race_teams;
     // 1.1.3: the new season's seat writes, from the news to the game's rows: announced (the market's plan), requested
     // (the game said ok) and confirmed (a later read of the rows shows the driver in that team's seat)
     struct SeatCheck {
@@ -320,6 +322,11 @@ struct State {
     // History mode: a career whose line-ups follow the real seasons (Progressive Career on the Swofty Seasons).
     // The market doesn't plan next season's grid: the real one is told through the season, move by move.
     bool real = false;
+    int verified_handoff_year = 0; // final catalogue lineup independently verified for this market
+    int historical_lineup_round = 0; // verified occupants in Team::seats, for this season
+    bool historical_lineup_diverged = false;
+    int historical_replacement_attempt = 0; // last completed round considered for a market change
+    int historical_replacement_confirmed = 0;
     struct RealMove {
         std::string driver, from, to, kind; // transfer, promotion, comeback, retirement, left
         int until = 0;                      // the new contract's last season, from the data
@@ -454,6 +461,25 @@ struct GridCar {
     int seat = -1;
 };
 void sync_grid(State &st, const std::vector<GridCar> &cars);
+
+// Report a verified historical lineup before syncing the occupants into the market.
+void observe_historical_lineup(State &st, const std::vector<GridCar> &cars, int round, bool follows_schedule);
+
+struct HistoricalSeatProtection {
+    std::set<std::pair<std::string, int>> seats;
+    std::set<std::string> drivers;
+};
+
+struct HistoricalReplacement {
+    SeatChange change;
+    std::string outgoing;
+    int after_round = 0;
+};
+
+// Decide once per completed GP. The caller verifies the game write before confirming the change.
+std::optional<HistoricalReplacement> propose_historical_replacement(State &st, const Settings &s,
+                                                                      const HistoricalSeatProtection &protection);
+void confirm_historical_replacement(State &st, const HistoricalReplacement &proposal);
 
 // A rating the game reported for this career (0 experience, 1 racecraft, 2 awareness, 3 pace).
 void observe_rating(State &st, std::string_view driver, int stat, float value);

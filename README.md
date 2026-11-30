@@ -93,7 +93,7 @@ The news comes to you without opening any menu:
 | From 30 % | **Your future:** teams watching you, or your team wanting to renew you |
 | Any race | **Stand-ins:** a driver misses a race and the team's reserve steps in, then gives the seat back |
 | From 20 % | Some rumours become talks; others cool off |
-| 40 % – 65 % | Sacking window: a driver on a bad run can lose his seat straight away |
+| 25 % – 65 % | Sacking window: a driver on a bad run can lose his seat straight away |
 | From 55 % | Official renewals |
 | From 60 % | Retirement announcements and official signings for next year |
 | Last race | The market closes and the final grid is published |
@@ -119,22 +119,11 @@ The news comes to you without opening any menu:
 
 ### History mode: Progressive Career on the Swofty Seasons
 
-Progressive Career moves through the real seasons from 2010 to 2026 and puts each year's real line-up on the grid.
-In its careers Silly Season tells that story instead of writing its own:
+Progressive sets each historical season’s opening grid and schedules its stand-ins, returns and swaps. Silly Season reads the season reported by Progressive and follows the drivers who actually occupy the seats. A verified change can come from Progressive, another addon or the career itself. The next-season grid is a forecast. Official lineup news follows a confirmed change.
 
-- Next year's real moves come out through the season: rumours from the outlets, talks, then the official signing,
-  each at its own moment. Debuts are settled late, as rookies' seats usually are.
-- Real retirements are announced mid-season, and drivers who lose their seat are off the grid when it closes.
-- The real mid-season stand-ins and swaps are announced before their race, scaled to your calendar.
-- The tabloids still print stories that won't happen, and deny them later.
-- Team names, car pace and driver ratings are each year's real ones (from Progressive's data). The season addons'
-  drivers (Schumacher, Barrichello, Kovalainen, Vettel, Räikkönen, Kubica...) are part of the market, with their
-  real nationality and age.
-- Silly Season never writes a seat while the real years last: Progressive does. Stand-ins, new talents and sackings
-  of its own stay off.
-- From 2026 on, Progressive leaves the grid free and Silly Season's own market takes over.
-- Silly Season tells the year from the drivers' looks on your grid at the first Team HQ, and reads Progressive's
-  `data/years.json` from the game folder. Without it, Silly Season stays out of the career.
+With **Mid-season changes** enabled, Silly Season can also replace an eligible AI driver between weekends. **Market intensity** controls the chances and season limit for those replacements. Realistic allows up to two, Lively three and Chaos four. A move still needs an eligible seat and available driver. Upcoming scripted seats, incoming drivers and returnees are protected. Your seat is always protected, and **Protect my team-mate** covers the other seat on your team. Turning off rumours still allows confirmed lineup news.
+
+A fresh career can show the verified market while the launcher is assigning a permanent save slot. During that interval the market runs in memory. Saving market choices and initiating a transfer require a verified permanent slot. Once Progressive hands off the final catalogue year (2026 in version 0.8.12), the ordinary market takes over.
 
 ### Press conferences
 

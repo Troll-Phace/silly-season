@@ -53,6 +53,19 @@ void putp(std::vector<uint8_t> &b, size_t off, const void *p)
 // the season's standings: a championship whose season 0 holds a weekend and results rounds
 std::vector<uint8_t> champ(0x5b0), season_list(0x10), season(0x550), weekends(8), results_rounds;
 std::vector<std::vector<uint8_t>> sessions, records;
+std::vector<std::array<uint8_t, 0x279>> calendar_weekends;
+
+void set_calendar(const std::vector<uint8_t> &tracks)
+{
+    calendar_weekends.resize(tracks.size());
+    weekends.assign(tracks.empty() ? 8 : 8 * tracks.size(), 0);
+    for (size_t i = 0; i < tracks.size(); ++i) {
+        calendar_weekends[i][0x278] = tracks[i];
+        putp(weekends, 8 * i, calendar_weekends[i].data());
+    }
+    putp(season, 0x288, weekends.data());
+    putp(season, 0x290, weekends.data() + weekends.size());
+}
 
 // a round whose race classified these drivers (stat ids) in this order
 void add_round(const std::vector<uint32_t> &order)

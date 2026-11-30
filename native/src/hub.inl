@@ -1642,7 +1642,8 @@ void draw_driver_card(ov::Paint *p, const ov::Input &in, float k, float W, float
     float ly = top;
     ly += card_head(p, x1, ly, w1, k, T("CONTRATO", "CONTRACT"));
     {
-        std::string line = c.contract > 0 ? std::string(T("Hasta ", "Until ")) + std::to_string(c.contract) : T("Sin contrato", "No contract");
+        std::string line = c.contract > 0 ? std::string(T("Hasta ", "Until ")) + std::to_string(c.contract)
+                           : c.contract < 0 ? T("Sin datos", "Unknown") : T("Sin contrato", "No contract");
         if (!c.salary.empty() && c.contract > 0)
             line += "  ·  " + c.salary + T(" / año", " a year");
         ov::text(p, x1, ly, ui::ts(19 * k, ui::kText), ui::fit(p, ui::ts(19 * k), line, w1));
@@ -2192,7 +2193,7 @@ constexpr int kCount = 4;
 inline bool keep(const std::string &kind)
 {
     switch (on) {
-    case 1: return kind == "official" || kind == "swap" || kind == "domino";
+    case 1: return kind == "official" || kind == "swap" || kind == "domino" || kind == "lineup";
     case 2: return kind == "rumour" || kind == "talks";
     case 3: return kind == "press" || kind == "press_reply" || kind == "media";
     default: return true;
@@ -2959,19 +2960,24 @@ float page_deals(const Ctx &c, float y0)
     return y - y0;
 }
 
-float page_grid(const Ctx &c, float y0)
+float grid_section(const Ctx &c, float y0, const std::vector<UiTeam> &teams, bool current)
 {
     const OverlayData &d = g_ov;
     float k = c.k, y = y0;
     char head[64];
-    std::snprintf(head, sizeof head, "%s %d", d.finalised ? c.T("PARRILLA DEFINITIVA", "FINAL GRID") : c.T("PARRILLA PREVISTA", "PROJECTED GRID"),
-                  d.display_year + 1);
+    const char *title = d.catalogue_grid ? c.T("INSCRITOS DE TEMPORADA", "SEASON ENTRY LIST")
+                      : current ? c.T("PARRILLA ACTUAL", "CURRENT LINEUP")
+                      : d.finalised && !d.historical_forecast ? c.T("PARRILLA DEFINITIVA", "FINAL GRID") : c.T("PARRILLA PREVISTA", "PROJECTED GRID");
+    std::snprintf(head, sizeof head, "%s %d", title, d.display_year + (current ? 0 : 1));
     y += section_title(c, c.area.x, y, head,
-                       d.finalised ? (d.grid_reveal ? c.T("R: repetir la presentación", "R: replay the reveal") : "")
+                       d.catalogue_grid ? c.T("Parrilla inicial según Progressive", "Opening lineup from Progressive")
+                       : current ? c.T("Pilotos en el juego", "Drivers currently in the game")
+                       : d.historical_forecast ? c.T("Previsión del catálogo de Progressive", "Forecast from the Progressive catalogue")
+                       : d.finalised ? (d.grid_reveal ? c.T("R: repetir la presentación", "R: replay the reveal") : "")
                                    : c.T("con los fichajes de hoy", "with today's deals"));
     float gap = 14 * k, w = (c.area.w - gap) / 2, h = 142 * k;
-    for (size_t i = 0; i < d.grid.size(); ++i) {
-        const UiTeam &t = d.grid[i];
+    for (size_t i = 0; i < teams.size(); ++i) {
+        const UiTeam &t = teams[i];
         float x = c.area.x + (i % 2) * (w + gap), cy = y + (i / 2) * (h + gap);
         // a driver's name opens his card; the rest of the team's box the team's
         int name_hov = -1;
@@ -2981,11 +2987,11 @@ float page_grid(const Ctx &c, float y0)
         bool name_hit = name_hov >= 0 && c.in.clicked();
         if (name_hit)
             ui4::open_card(ui4::K_DRIVER, t.seat[name_hov].id);
-        bool picked = pick_row(c, x, cy, w, h, name_hit ? std::string() : t.id, ui4::K_TEAM);
+        bool picked = !d.waiting_year && pick_row(c, x, cy, w, h, name_hit ? std::string() : t.id, ui4::K_TEAM);
         if (!c.visible(cy, h))
             continue;
         Reveal r(c);
-        bool hov = c.hover(x, cy, w, h);
+        bool hov = !d.waiting_year && c.hover(x, cy, w, h);
         ui::card(c.p, x, cy, w, h, k, hov, ui::rgb(t.col));
         pick_mark(c, x, cy, w, h, picked);
         float lh = 48 * k;
@@ -3002,10 +3008,12 @@ float page_grid(const Ctx &c, float y0)
             if (nx + 150 * k < x + w - 110 * k)
                 ui::tag(c.p, nx, cy + lh / 2 - 10 * k, c.T(st.es, st.en), st.col, k, 10, true);
         }
-        char rank[16];
-        std::snprintf(rank, sizeof rank, "P%d", t.rank);
-        float rx = x + w - 100 * k;
-        ov::text(c.p, rx, cy + lh / 2, ui::lifted(ui::ts(15 * k, 0xFFFFFFD0, ov::align::right | ov::align::middle, 1 * k), k), rank);
+        if (!d.waiting_year) {
+            char rank[16];
+            std::snprintf(rank, sizeof rank, "P%d", t.rank);
+            float rx = x + w - 100 * k;
+            ov::text(c.p, rx, cy + lh / 2, ui::lifted(ui::ts(15 * k, 0xFFFFFFD0, ov::align::right | ov::align::middle, 1 * k), k), rank);
+        }
         for (int s = 0; s < 2; ++s) {
             const UiSeat &seat = t.seat[s];
             float sy = cy + lh + 12 * k + s * 40 * k;
@@ -3046,8 +3054,17 @@ float page_grid(const Ctx &c, float y0)
             }
         }
     }
-    y += ((d.grid.size() + 1) / 2) * (h + gap);
+    y += ((teams.size() + 1) / 2) * (h + gap);
     return y - y0;
+}
+
+float page_grid(const Ctx &c, float y0)
+{
+    const OverlayData &d = g_ov;
+    float current_height = 0;
+    if (d.real && !d.waiting_year && !d.teams.empty())
+        current_height = grid_section(c, y0, d.teams, true) + 20 * c.k;
+    return current_height + grid_section(c, y0 + current_height, d.grid, d.waiting_year);
 }
 
 float page_drivers(const Ctx &c, float y0, bool free_agents)
@@ -3219,7 +3236,7 @@ float page_drivers(const Ctx &c, float y0, bool free_agents)
                     ov::text(c.p, cx_trend + 8 * k, my, ui::ts(15 * k, ui::kMuted, ov::align::left | ov::align::middle), "=");
                 }
                 uint32_t cc = u.contract <= d.year ? ui::kDanger : u.contract == d.year + 1 ? ui::kAmber : ui::kGreen;
-                ui::tag(c.p, cx_con, my - 11 * k, std::to_string(u.contract), cc, k, 12);
+                ui::tag(c.p, cx_con, my - 11 * k, u.contract < 0 ? "-" : std::to_string(u.contract), u.contract < 0 ? ui::kMuted : cc, k, 12);
                 if (cx_sal + 60 * k < c.area.x + c.area.w)
                     ov::text(c.p, cx_sal, my, ui::ts(15 * k, ui::kText2, ov::align::left | ov::align::middle), u.salary);
             }
@@ -3794,7 +3811,10 @@ float page_standings(const Ctx &c, float y0)
     float gap = 24 * k, lw = (c.area.w - gap) * 0.58f, rx = c.area.x + lw + gap, rw = c.area.w - lw - gap;
     float ly = y, ry = y;
     char note[48];
-    std::snprintf(note, sizeof note, c.T("tras %d carreras", "after %d races"), d.round);
+    if (d.round == 1)
+        std::snprintf(note, sizeof note, "%s", c.T("tras 1 carrera", "after 1 race"));
+    else
+        std::snprintf(note, sizeof note, c.T("tras %d carreras", "after %d races"), d.round);
     ly += section_title(c, c.area.x, ly, c.T("PILOTOS", "DRIVERS"), note, lw);
     int lead = std::max(1, d.standings.front().points);
     for (size_t i = 0; i < d.standings.size(); ++i) {
@@ -3814,16 +3834,23 @@ float page_standings(const Ctx &c, float y0)
             char wp[48];
             std::snprintf(wp, sizeof wp, c.T("%d V  ·  %d P", "%d W  ·  %d P"), s.wins, s.podiums);
             ov::text(c.p, c.area.x + 370 * k, ly + h / 2, ui::ts(13 * k, ui::kMuted, ov::align::left | ov::align::middle), wp);
-            // the last five races: gold a win, silver a podium, green the points, grey the rest, red out
+            // Historical results show their calendar rounds, including races without a result.
             float fx = c.area.x + 470 * k;
+            float chip_y = ly + h / 2 - (d.real ? 5 * k : 0);
             for (size_t j = 0; j < s.last.size(); ++j) {
                 int pos = s.last[j];
                 uint32_t fc = pos == 1 ? ui::kGold : pos >= 2 && pos <= 3 ? 0xC7CCD6FF : pos >= 4 && pos <= 10 ? 0x1F9D45FF
-                              : pos < 0 ? 0x8A2A26FF : 0x3A3D4AFF;
+                              : pos < 0 ? 0x8A2A26FF : pos == 0 ? 0xFFFFFF0D : 0x3A3D4AFF;
                 float bx2 = fx + static_cast<float>(j) * 26 * k;
-                ov::rect_rounded(c.p, bx2, ly + h / 2 - 11 * k, 22 * k, 22 * k, 5 * k, fc);
-                ov::text(c.p, bx2 + 11 * k, ly + h / 2, ui::ts(11 * k, pos >= 1 && pos <= 3 ? 0x111111FF : ui::kText, ov::align::center | ov::align::middle),
-                         pos < 0 ? std::string("X") : std::to_string(pos));
+                ov::rect_rounded(c.p, bx2, chip_y - 11 * k, 22 * k, 22 * k, 5 * k, fc);
+                uint32_t ink = pos == 0 ? ui::kMuted : pos >= 1 && pos <= 3 ? 0x111111FF : ui::kText;
+                ov::text(c.p, bx2 + 11 * k, chip_y, ui::ts(11 * k, ink, ov::align::center | ov::align::middle),
+                         pos == 0 ? "—" : pos < 0 ? "X" : std::to_string(pos));
+                if (d.real) {
+                    int round = std::max(0, d.round - 5) + 1 + static_cast<int>(j);
+                    ov::text(c.p, bx2 + 11 * k, chip_y + 18 * k,
+                             ui::ts(9 * k, ui::kMuted, ov::align::center | ov::align::middle), "R" + std::to_string(round));
+                }
             }
             float bx = c.area.x + 610 * k, bw = lw - 610 * k - 80 * k;
             if (bw > 30 * k)
@@ -4006,7 +4033,7 @@ void draw_season_bar(ov::Paint *p, const OverlayData &d, float x, float y, float
     float ty = y + 24 * k, th = 6 * k;
     auto at = [&](float r) { return x + w * std::clamp(r / static_cast<float>(R), 0.0f, 1.0f); };
     ov::rect_rounded(p, x, ty, w, th, th / 2, 0xFFFFFF12);
-    // the windows: mid-season changes (40% to 65% of the season), deadline day (the last two races)
+    // the windows: mid-season changes (25% to 65% of the season), deadline day (the last two races)
     struct Band {
         float from, to;
         uint32_t col;
@@ -4014,7 +4041,7 @@ void draw_season_bar(ov::Paint *p, const OverlayData &d, float x, float y, float
     };
     std::vector<Band> bands;
     if (d.midseason_on)
-        bands.push_back({std::ceil(0.40f * R) - 1, std::floor(0.65f * R), ui::kAmber, "CAMBIOS", "MID-SEASON"});
+        bands.push_back({std::ceil(0.25f * R) - 1, std::ceil(0.65f * R), ui::kAmber, "CAMBIOS", "MID-SEASON"});
     if (d.deadline_on && R >= 8)
         bands.push_back({static_cast<float>(R - 3), static_cast<float>(R - 1), ui::kRed, "DEADLINE", "DEADLINE"});
     for (const Band &b : bands) {
@@ -4058,7 +4085,7 @@ float draw_header_compact(ov::Paint *p, const OverlayData &d, float px, float py
     // the year, on the right, and the round beside it
     float rx = px + pw - 24 * k;
     char season[16];
-    if (d.waiting_year)
+    if (d.waiting_year && !d.display_year)
         std::snprintf(season, sizeof season, "%s", "\xE2\x80\x94");
     else
         std::snprintf(season, sizeof season, "%d", d.display_year);
@@ -4078,13 +4105,14 @@ float draw_header_compact(ov::Paint *p, const OverlayData &d, float px, float py
     // the window's status, as a chip
     // 1.1.3 (15 Nov): "confirmed" only once the game confirms it: the market's closed grid is a projection until its
     // seats are written, and the written ones the game hasn't shown yet are pending
-    const char *status = d.waiting_year     ? T("LEYENDO LA TEMPORADA REAL", "READING THE REAL SEASON")
+    const char *status = d.waiting_year && d.display_year ? T("MERCADO EN ESPERA", "MARKET ON HOLD")
+                         : d.waiting_year     ? T("LEYENDO LA TEMPORADA REAL", "READING THE REAL SEASON")
                          : d.open_seats > 0 ? T("PENDIENTE DE CONFIRMAR", "PENDING CONFIRMATION")
-                         : d.finalised      ? (d.real ? T("PARRILLA CERRADA", "GRID CONFIRMED") : T("PARRILLA PREVISTA", "PROJECTED GRID"))
+                         : d.finalised      ? (d.real && !d.historical_forecast ? T("PARRILLA CERRADA", "GRID CONFIRMED") : T("PARRILLA PREVISTA", "PROJECTED GRID"))
                          : d.real           ? T("TEMPORADA REAL", "THE REAL SEASON")
                          : d.deadline       ? (d.deadline == 1 ? "DEADLINE DAY · LAST RACE" : "DEADLINE DAY · 2 RACES LEFT")
                                             : T("MERCADO ABIERTO", "TRANSFER WINDOW OPEN");
-    uint32_t scol = d.waiting_year ? ui::kAmber : d.finalised ? ui::kGold : d.deadline ? ui::kRed : ui::kGreen;
+    uint32_t scol = d.waiting_lineup || d.waiting_year ? ui::kAmber : d.finalised ? ui::kGold : d.deadline ? ui::kRed : ui::kGreen;
     ov::TextStyle ss_ = ui::ts(12 * k, ui::kText, ov::align::right | ov::align::middle, 1.6f * k);
     float cw = ui::text_w(p, ss_, status) + 44 * k, ch = 30 * k;
     float cx = x - 18 * k - cw, cy = py + (hh - ch) / 2 - 1 * k;
@@ -4101,7 +4129,7 @@ float draw_header_compact(ov::Paint *p, const OverlayData &d, float px, float py
     if (!d.waiting_year) {
         auto at = [&](float r) { return px + pw * std::clamp(r / static_cast<float>(R), 0.0f, 1.0f); };
         if (d.midseason_on)
-            ov::rect(p, at(std::ceil(0.40f * R) - 1), by, at(std::floor(0.65f * R)) - at(std::ceil(0.40f * R) - 1), 3 * k,
+            ov::rect(p, at(std::ceil(0.25f * R) - 1), by, at(std::ceil(0.65f * R)) - at(std::ceil(0.25f * R) - 1), 3 * k,
                      ui::alpha(ui::kAmber, 0.35f));
         if (d.deadline_on && R >= 8)
             ov::rect(p, at(static_cast<float>(R - 3)), by, at(static_cast<float>(R - 1)) - at(static_cast<float>(R - 3)), 3 * k,
@@ -4154,8 +4182,10 @@ void draw_ticker(ov::Paint *p, const OverlayData &d, float x, float y, float w, 
     }
     if (items.empty())
         items.push_back({"SILLY SEASON",
-                         d.waiting_year ? (d.es ? "Leyendo la temporada real: el mercado abre en tu próxima visita a Team HQ"
-                                                : "Reading the real season: the market opens at your next Team HQ visit")
+                         d.market_year_conflict ? (d.es ? "El mercado guardado corresponde a otra temporada."
+                                                        : "The saved market belongs to a different season.")
+                         : d.waiting_year ? (d.es ? "Esperando la temporada y la parrilla de esta carrera"
+                                                : "Waiting for the season and lineup for this round")
                          : d.es ? "El paddock empieza a hablar después de las primeras carreras" : "The paddock starts talking after the first races",
                          ui::kMuted, 0, 0});
     float sep = 56 * k, total = 0;
@@ -4376,7 +4406,7 @@ void draw_board(ov::Paint *p, const ov::Input &in, float dt)
     }
     // the global search: / (Y on a pad) on any page without a table of its own
     bool table_page = tab == P_DRIVERS || tab == P_FREE || tab == P_CONTRACTS || tab == P_SCOUT || tab == P_RUMOURS;
-    if (!card_open && !ui4::typing && !table_page &&
+    if (!d.waiting_year && !card_open && !ui4::typing && !table_page &&
         (in.key_pressed(VK_OEM_2) || in.key_pressed(VK_DIVIDE) || (in.pad_hit(ov::pad::y) && !in.pad_held(ov::pad::back) && tab != P_NEWS))) {
         ui4::open_search(); // 1.1.4: on News, Y is the filter
         card_open = true;
@@ -4588,16 +4618,18 @@ void draw_board(ov::Paint *p, const ov::Input &in, float dt)
             }
             tx += w + 4 * k;
         }
-        // the search, at the far right: the table's own on a table page, everyone elsewhere
-        ov::TextStyle hs = ui::ts(13 * k, ui::kMuted, ov::align::right | ov::align::middle, 0.3f * k);
-        const char *what = table_page ? T("buscar en la tabla", "search the table") : T("buscar a cualquiera", "find anyone");
-        float rx = cx + cw;
-        ov::text(p, rx, tby + tab_h / 2, hs, what);
-        float kx = rx - ui::text_w(p, hs, what) - 8 * k;
-        const char *key = ui4::pad_mode ? (tab == P_NEWS ? "" : "Y") : "/";
-        float kw = std::max(22 * k, ui::text_w(p, ui::ts(12 * k), key) + 12 * k);
-        if (*key && kx - kw > tx + 20 * k)
-            ui::keycap(p, kx - kw, tby + tab_h / 2 - 11 * k, key, k);
+        if (!d.waiting_year) {
+            // the search, at the far right: the table's own on a table page, everyone elsewhere
+            ov::TextStyle hs = ui::ts(13 * k, ui::kMuted, ov::align::right | ov::align::middle, 0.3f * k);
+            const char *what = table_page ? T("buscar en la tabla", "search the table") : T("buscar a cualquiera", "find anyone");
+            float rx = cx + cw;
+            ov::text(p, rx, tby + tab_h / 2, hs, what);
+            float kx = rx - ui::text_w(p, hs, what) - 8 * k;
+            const char *key = ui4::pad_mode ? (tab == P_NEWS ? "" : "Y") : "/";
+            float kw = std::max(22 * k, ui::text_w(p, ui::ts(12 * k), key) + 12 * k);
+            if (*key && kx - kw > tx + 20 * k)
+                ui::keycap(p, kx - kw, tby + tab_h / 2 - 11 * k, key, k);
+        }
     }
 
     if (tab != old_tab) {
@@ -4627,8 +4659,19 @@ void draw_board(ov::Paint *p, const ov::Input &in, float dt)
         ov::text(p, cx - slide, cy + ts_ / 2, tst, title);
         float tw = ui::text_w(p, tst, title);
         ov::TextStyle dst = ui::ts((compact ? 13 : 15) * k, ui::kText2, ov::align::left | ov::align::middle);
+        const char *description = T(pg.desc_es, pg.desc_en);
+        if (d.waiting_year && !d.grid.empty()) {
+            const bool lineup_page = tab == P_GRID || tab == P_PADDOCK;
+            description = d.catalogue_grid ?
+                          (lineup_page ? T("Inscritos al inicio de la temporada", "Season-opening entry list")
+                                       : T("Consulta Parrilla para ver la lista de inscritos", "See Grid for the season entry list")) :
+                          (lineup_page ? T("La parrilla de esta carrera", "This career's current lineup")
+                                       : T("Consulta Parrilla para ver los pilotos actuales", "See Grid for the current lineup"));
+        } else if (tab == P_GRID && d.real) {
+            description = T("La parrilla actual y la del año que viene", "Current lineup and next season's grid");
+        }
         ov::text(p, cx + tw + 18 * k - slide * 0.5f, cy + ts_ / 2 + 2 * k, dst,
-                 ui::fit(p, dst, T(pg.desc_es, pg.desc_en), std::max(60 * k, cw - tw - 18 * k)));
+                 ui::fit(p, dst, description, std::max(60 * k, cw - tw - 18 * k)));
         ov::gradient(p, cx, cy + ts_ + 8 * k, 240 * k * ta, 2 * k, pg.accent, ui::alpha(pg.accent, 0), true);
         cy += ts_ + (compact ? 18 : 24) * k;
     }
@@ -4751,10 +4794,20 @@ void draw_board(ov::Paint *p, const ov::Input &in, float dt)
         float slide = ui::g_lite ? 0.0f : (1 - ui::ease_out(t_tab / 0.3f)) * 48 * k * static_cast<float>(tab_dir);
         if (slide != 0)
             ov::push_translate(p, slide, 0);
-        if (d.waiting_year)
+        if (d.waiting_year && !d.grid.empty() && (tab == P_GRID || tab == P_PADDOCK))
+            h = page_grid(c, y0);
+        else if (d.market_year_conflict)
+            h = empty_state(c, y0, ui::Icon::history, T("Mercado en espera", "Market on hold"),
+                            T("El mercado guardado corresponde a otra temporada.",
+                              "The saved market belongs to a different season."));
+        else if (d.waiting_year && d.display_year > 0)
+            h = empty_state(c, y0, ui::Icon::history, T("Mercado en espera", "Market on hold"),
+                            T("Silly Season necesita verificar la parrilla de esta ronda. Una alineación con piloto personalizado puede quedar en espera.",
+                              "Silly Season needs to verify this round's lineup. A custom-driver lineup can stay on hold."));
+        else if (d.waiting_year)
             h = empty_state(c, y0, ui::Icon::history, T("Leyendo la temporada real", "Reading the real season"),
-                            T("Silly Season reconoce el año en la próxima visita a Team HQ y entonces se abre el mercado.",
-                              "Silly Season tells the year at your next Team HQ visit, and the market opens then."));
+                            T("Esperando a que Progressive indique el año de esta carrera.",
+                              "Waiting for Progressive to report the year for this career."));
         else switch (tab) {
         case P_PADDOCK: h = page_paddock(c, y0); break;
         case P_NEWS: h = page_news(c, y0); break;
