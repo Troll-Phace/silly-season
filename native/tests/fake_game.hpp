@@ -68,7 +68,9 @@ struct Game {
     int removes = 0;
     int write_delay_ms = 0;
     std::set<std::string> fail_writes;               // 15 Nov: storage paths whose writes fail
+    std::set<std::string> fail_reads;                // files that exist but temporarily cannot be read
     bool fail_data_set = false;                      // 15 Nov: the core's career data refuses writes
+    bool fail_data_get = false;                      // the core's career data is temporarily unavailable
     bool feed_late = false;                          // 15 Nov: the telemetry feed isn't there yet
     std::string career_id;                          // what career::saves::current() answers
     std::string career_index;                       // 1.1.51: what career::saves::index() answers ("": unavailable)
@@ -82,6 +84,7 @@ struct Game {
     std::set<uint32_t> refuse;                       // drivers (stat ids) the game refuses whatever their row says
     bool refuse_all = false;                         // the game refuses every seat change
     bool seats_ignored = false;                      // 1.1.3: the game says ok to a seat change but the rows don't move
+    bool seats_follow_driver_look = false;          // configure coherent historical seat write readback in the fixture
     int busy_after_writes = 0;                       // 1.1.3: after this many writes the rows read as busy (0: never)
     int seats_ok = 0, seats_refused = 0;
     std::vector<std::string> seat_log;
@@ -288,6 +291,8 @@ struct Game {
         };
         saves_t.data_get = [](const char *career, const char *addon, char *out, size_t cap, size_t *len, uint32_t *version) {
             ++game->data_gets;
+            if (game->fail_data_get)
+                return int(SWOFTY_ASSET_UNAVAILABLE);
             auto it = game->career_data.find(std::string(career) + "|" + addon);
             if (it == game->career_data.end())
                 return int(SWOFTY_ASSET_INVALID);
@@ -423,6 +428,7 @@ struct Game {
         swofty::events::CareerView v;
         v.id = id;
         v.data_group = group;
+        v.season = season_index;
         v.year = year;
         ctx["career"] = swofty::to_json(v);
     }
@@ -508,6 +514,8 @@ private:
     }
     static int s_read(const char *path, void *buf, size_t cap, size_t *len)
     {
+        if (game->fail_reads.count(path))
+            return SWOFTY_ASSET_UNAVAILABLE;
         auto it = game->files.find(path);
         if (it == game->files.end())
             return SWOFTY_ASSET_INVALID;
@@ -598,6 +606,12 @@ private:
             std::memcpy(&b, rows.data() + target + 0x50, 4);
             std::memcpy(rows.data() + mine + 0x50, &b, 4);
             std::memcpy(rows.data() + target + 0x50, &a, 4);
+            if (game->seats_follow_driver_look) {
+                std::memcpy(&a, rows.data() + mine + 0x54, 4);
+                std::memcpy(&b, rows.data() + target + 0x54, 4);
+                std::memcpy(rows.data() + mine + 0x54, &b, 4);
+                std::memcpy(rows.data() + target + 0x54, &a, 4);
+            }
         }
         ++game->seats_ok;
         game->seat_log.push_back("ok: driver " + std::to_string(driver) + " -> team " + std::to_string(team) + " seat " +

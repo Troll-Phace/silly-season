@@ -794,13 +794,11 @@ int main(int argc, char **argv)
     preview::save(dir / "banner.svg");
     // 1.1.3: the compact panel (720p, and the "Large" size at 1080p) on the pages with long lists, and the header while
     // Progressive's real year is being read
-    auto hub_shot = [&](int page, float w, float h, float scale, bool waiting, const char *file) {
+    auto hub_shot = [&](int page, float w, float h, float scale, const char *file) {
         preview::W = w;
         preview::H = h;
         float was_scale = g_ov.scale;
-        bool was_waiting = g_ov.waiting_year;
         g_ov.scale = scale;
-        g_ov.waiting_year = waiting;
         preview::begin();
         tab = page;
         menu_y = -1;
@@ -810,17 +808,129 @@ int main(int argc, char **argv)
         draw_board(reinterpret_cast<ov::Paint *>(1), in, 0.016f);
         preview::save(dir / file);
         g_ov.scale = was_scale;
-        g_ov.waiting_year = was_waiting;
         preview::W = 1920;
         preview::H = 1080;
     };
-    hub_shot(P_DRIVERS, 1280, 720, 1.0f, false, "hub_720_drivers.svg");
-    hub_shot(P_RUMOURS, 1280, 720, 1.0f, false, "hub_720_rumours.svg");
-    hub_shot(P_STANDINGS, 1280, 720, 1.0f, false, "hub_720_standings.svg");
-    hub_shot(P_DRIVERS, 1920, 1080, 1.12f, false, "hub_large_drivers.svg");
-    hub_shot(P_STANDINGS, 1920, 1080, 1.12f, false, "hub_large_standings.svg");
-    hub_shot(P_PADDOCK, 1920, 1080, 1.0f, true, "hub_waiting_year.svg");
-    hub_shot(P_PADDOCK, 1280, 720, 1.0f, true, "hub_720_waiting_year.svg");
+    hub_shot(P_DRIVERS, 1280, 720, 1.0f, "hub_720_drivers.svg");
+    hub_shot(P_RUMOURS, 1280, 720, 1.0f, "hub_720_rumours.svg");
+    hub_shot(P_STANDINGS, 1280, 720, 1.0f, "hub_720_standings.svg");
+    hub_shot(P_DRIVERS, 1920, 1080, 1.12f, "hub_large_drivers.svg");
+    hub_shot(P_STANDINGS, 1920, 1080, 1.12f, "hub_large_standings.svg");
+
+    // Project the real overlay snapshots over the populated preview market.
+    g_real_career = true;
+    g_state.year = 2026;
+    for (ss::NewsItem &story : g_state.news)
+        story.year = 2026;
+    progressive_display = {};
+    update_overlay(s);
+    hub_shot(P_PADDOCK, 1920, 1080, 1.0f, "hub_waiting_year.svg");
+    hub_shot(P_PADDOCK, 1280, 720, 1.0f, "hub_720_waiting_year.svg");
+    progressive_display.year = 2017;
+    progressive_display.season = 0;
+    g_state.season_index = -1;
+    update_overlay(s);
+    hub_shot(P_GRID, 1280, 720, 1.0f, "hub_720_waiting_lineup.svg");
+
+    g_state.season_index = 0;
+    update_overlay(s);
+    for (int page = 0; page < kPageCount; ++page) {
+        char compact_file[40], full_file[40];
+        std::snprintf(compact_file, sizeof compact_file, "hub_720_pending_%02d.svg", page);
+        std::snprintf(full_file, sizeof full_file, "hub_1080_pending_%02d.svg", page);
+        hub_shot(page, 1280, 720, 1.0f, compact_file);
+        hub_shot(page, 1920, 1080, 1.0f, full_file);
+    }
+
+    // Exercise the two read-only lineups independently of the core that supplies the production data.
+    UiTeam mclaren;
+    mclaren.name = "McLaren";
+    mclaren.code = "MCL";
+    mclaren.col = 0xFF8700;
+    mclaren.seat[0].name = "Fernando Alonso";
+    mclaren.seat[1].name = g_ov.es ? "Tú" : "You";
+    mclaren.seat[1].player = true;
+    UiTeam sauber;
+    sauber.name = "Sauber";
+    sauber.code = "SAU";
+    sauber.col = 0x0066B3;
+    sauber.seat[0].name = "Marcus Ericsson";
+    sauber.seat[1].name = "Antonio Giovinazzi";
+    g_ov.grid = {mclaren, sauber};
+    hub_shot(P_PADDOCK, 1280, 720, 1.0f, "hub_720_held_live_paddock.svg");
+    hub_shot(P_GRID, 1920, 1080, 1.0f, "hub_1080_held_live_grid.svg");
+    hub_shot(P_NEWS, 1280, 720, 1.0f, "hub_720_held_live_news.svg");
+
+    g_ov.catalogue_grid = true;
+    g_ov.grid[0].seat[1].name = "Stoffel Vandoorne";
+    g_ov.grid[0].seat[1].player = false;
+    g_ov.grid[1].seat[1].name = "Pascal Wehrlein";
+    hub_shot(P_PADDOCK, 1280, 720, 1.0f, "hub_720_held_catalogue_paddock.svg");
+    hub_shot(P_GRID, 1920, 1080, 1.0f, "hub_1080_held_catalogue_grid.svg");
+    hub_shot(P_NEWS, 1280, 720, 1.0f, "hub_720_held_catalogue_news.svg");
+
+    // Show the verified current seat and the next-season forecast together.
+    g_ov.catalogue_grid = false;
+    g_ov.market_year_conflict = false;
+    g_ov.waiting_lineup = false;
+    g_ov.waiting_year = false;
+    g_ov.real = true;
+    g_ov.finalised = false;
+    g_ov.round = 3;
+    g_ov.rounds = 24;
+    g_ov.year = g_ov.display_year = 2017;
+    sauber.id = "sauber_26";
+    sauber.seat[1].id = "sw17_wehrlein";
+    sauber.seat[1].name = "Pascal Wehrlein";
+    g_ov.teams = {mclaren, sauber};
+    g_ov.grid = g_ov.teams;
+    g_ov.grid[1].seat[1] = {};
+    bool historical_views_match = true;
+    auto verify_grid = [&] {
+        const std::string current = g_ov.es ? "PARRILLA ACTUAL 2017" : "CURRENT LINEUP 2017";
+        const std::string projection = g_ov.es ? "PARRILLA PREVISTA 2018" : "PROJECTED GRID 2018";
+        const size_t live_heading = preview::out.find(current);
+        const size_t seated_driver = preview::out.find(">Pascal Wehrlein</text>");
+        const size_t projection_heading = preview::out.find(projection);
+        historical_views_match &= live_heading < seated_driver && seated_driver < projection_heading &&
+                                  projection_heading != std::string::npos;
+    };
+    hub_shot(P_GRID, 1280, 720, 1.0f, "hub_720_historical_grid.svg");
+    verify_grid();
+    hub_shot(P_GRID, 1920, 1080, 1.0f, "hub_1080_historical_grid.svg");
+    verify_grid();
+
+    UiStanding giovinazzi;
+    giovinazzi.id = "sw21_giovinazzi";
+    giovinazzi.name = "Antonio Giovinazzi";
+    giovinazzi.starts = 2;
+    giovinazzi.last = {20, 20, 0};
+    UiStanding wehrlein;
+    wehrlein.id = "sw17_wehrlein";
+    wehrlein.name = "Pascal Wehrlein";
+    wehrlein.code = sauber.code;
+    wehrlein.col = sauber.col;
+    wehrlein.starts = 1;
+    wehrlein.last = {0, 0, 19};
+    g_ov.standings = {giovinazzi, wehrlein};
+    auto verify_standings = [&] {
+        const size_t driver = preview::out.find(">Pascal Wehrlein</text>");
+        const size_t result = preview::out.find(">19</text>", driver);
+        const size_t label = preview::out.find(">R3</text>", result);
+        historical_views_match &= driver < result && result < label && label != std::string::npos &&
+                                  preview::out.find(">R1</text>", driver) < result &&
+                                  preview::out.find(">R2</text>", driver) < result &&
+                                  preview::out.find(">—</text>", driver) < result;
+    };
+    hub_shot(P_STANDINGS, 1280, 720, 1.0f, "hub_720_historical_standings.svg");
+    verify_standings();
+    hub_shot(P_STANDINGS, 1920, 1080, 1.0f, "hub_1080_historical_standings.svg");
+    verify_standings();
+    if (!historical_views_match) {
+        std::fprintf(stderr, "historical Grid or Standings preview did not render the expected headings and driver results\n");
+        return 1;
+    }
+
     std::printf("wrote %d hub pages and the banner to %s\n", kPageCount, dir.string().c_str());
     return 0;
 }

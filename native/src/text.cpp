@@ -825,6 +825,8 @@ std::string kind(Lang l, const std::string &k)
         return l.es ? "despedido" : "sacked";
     if (k == "replaced")
         return l.es ? "sustituto" : "stand-in";
+    if (k == "lineup")
+        return l.es ? "cambio de alineación" : "lineup change";
     if (k == "left")
         return l.es ? "sin asiento" : "no seat";
     if (k == "promoted")

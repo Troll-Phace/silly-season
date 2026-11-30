@@ -18,11 +18,12 @@ struct Finish {
     int position = 0;  // 1.., 0 when not classified
     uint32_t status = 0; // 1.1.3: the record's last word (+0xc): logged per round, its meaning still to be seen in game
     uint32_t driver_key = 0;
+    bool driver_key_known = false; // the stock driver with stat zero also has key zero
 };
 using Round = std::vector<Finish>;
 
 // the current season of the loaded career's championship
-uintptr_t current_season()
+uintptr_t current_season(std::optional<int> expected_index = {})
 {
     uintptr_t e = reinterpret_cast<uintptr_t>(career::entity());
     uintptr_t champ = e ? ptr(e + 0x1058) : 0;
@@ -31,7 +32,7 @@ uintptr_t current_season()
     uintptr_t sb = ptr(champ + 0x548), se = ptr(champ + 0x550);
     size_t seasons = count(sb, se, 0x10, 64);
     uint32_t index = u32(champ + 0x560);
-    if (!seasons || index >= seasons)
+    if (!seasons || index >= seasons || (expected_index && index != static_cast<uint32_t>(*expected_index)))
         return 0;
     uintptr_t season = ptr(sb + index * 0x10 + 8);
     // a season holds its weekends (+0x288/+0x290): one without any is not a season
@@ -40,9 +41,135 @@ uintptr_t current_season()
     return season;
 }
 
+struct CalendarProgress {
+    uintptr_t weekends = 0;
+    int round = 0;
+};
+
+CalendarProgress calendar_progress(const career::RoundPosition &pos)
+{
+    if (pos.round < 1 || pos.round > pos.rounds || pos.rounds > 64)
+        return {};
+    const uintptr_t season = current_season(pos.season_index);
+    if (!season) return {};
+    const uintptr_t weekends = ptr(season + 0x288);
+    uint32_t cursor;
+    if (count(weekends, ptr(season + 0x290), 8, 64) != size_t(pos.rounds) ||
+        !rows::copy(&cursor, season + 0x2a0, sizeof cursor) || cursor >= uint32_t(pos.rounds))
+        return {};
+    const int round = static_cast<int>(cursor) + 1;
+    if (round != pos.round && round != pos.round - 1)
+        return {};
+    return {weekends, round};
+}
+
+// A reload at a finished weekend can precede the calendar advancing to the next GP.
+std::optional<uint32_t> completed_session(const CalendarProgress &calendar, int round)
+{
+    if (!calendar.weekends || round < 1 || round > calendar.round)
+        return {};
+    const uintptr_t weekend = ptr(calendar.weekends + (round - 1) * 8);
+    if (!weekend || !u32(weekend + 0x23c)) return {};
+    const uintptr_t sessions = ptr(weekend + 0x220);
+    const size_t n = count(sessions, ptr(weekend + 0x228), 0xa0, 16);
+    uint32_t current;
+    if (!n || !rows::copy(&current, weekend + 0x238, sizeof current) || current != n - 1)
+        return {};
+    for (size_t i = 0; i < n; ++i)
+        if (!u32(sessions + i * 0xa0 + 0x10)) return {};
+    uint32_t id;
+    if (!rows::copy(&id, sessions + current * 0xa0 + 8, sizeof id)) return {};
+    return id;
+}
+
+std::optional<uint32_t> completed_session(const career::RoundPosition &pos, int round = 0)
+{
+    return completed_session(calendar_progress(pos), round ? round : pos.round);
+}
+
+bool upcoming_weekend_unstarted(const career::RoundPosition &pos, int round)
+{
+    const auto calendar = calendar_progress(pos);
+    if (!calendar.weekends || round < pos.round || round > pos.round + 1 || round > pos.rounds)
+        return false;
+    if (round > calendar.round && !completed_session(calendar, round - 1))
+        return false;
+    const uintptr_t weekend = ptr(calendar.weekends + (round - 1) * sizeof(uintptr_t));
+    uint32_t progress, current;
+    if (!weekend || !rows::copy(&progress, weekend + 0x23c, sizeof progress) || progress ||
+        !rows::copy(&current, weekend + 0x238, sizeof current) || current)
+        return false;
+    const uintptr_t sessions = ptr(weekend + 0x220);
+    const size_t n = count(sessions, ptr(weekend + 0x228), 0xa0, 16);
+    if (!n)
+        return false;
+    for (size_t i = 0; i < n; ++i) {
+        uint32_t completed;
+        if (!rows::copy(&completed, sessions + i * 0xa0 + 0x10, sizeof completed) || completed)
+            return false;
+    }
+    return true;
+}
+
+// The weekend's GP has its own participant list, independently of the current career rows.
+std::vector<RealSeat> weekend_race_grid(const career::RoundPosition &pos, int round)
+{
+    const auto calendar = calendar_progress(pos);
+    if (!calendar.weekends || round < 1 || round > pos.rounds || round > pos.round + 1)
+        return {};
+    const uintptr_t weekend = ptr(calendar.weekends + (round - 1) * sizeof(uintptr_t));
+    if (!weekend)
+        return {};
+    const uintptr_t sessions = ptr(weekend + 0x220);
+    const size_t session_count = count(sessions, ptr(weekend + 0x228), 0xa0, 16);
+    if (!session_count)
+        return {};
+    const uintptr_t race = sessions + (session_count - 1) * 0xa0;
+    const uint32_t type = u32(race + 0x08);
+    if (type < 15 || type > 17)
+        return {};
+    const uintptr_t begin = ptr(race + 0x20), end = ptr(race + 0x28);
+    const size_t entrants_count = count(begin, end, rows::kSize, 26);
+    if (entrants_count < 16)
+        return {};
+    const uintptr_t entity = reinterpret_cast<uintptr_t>(career::entity());
+    const uintptr_t live_begin = entity ? ptr(entity + rows::kEntrantsBegin) : 0;
+    const uintptr_t live_end = entity ? ptr(entity + rows::kEntrantsEnd) : 0;
+    if (!live_begin || live_end <= live_begin || (begin < live_end && end > live_begin))
+        return {}; // a view into the career table is not independent evidence
+
+    std::vector<uint8_t> records(entrants_count * rows::kSize);
+    if (!rows::copy(records.data(), begin, records.size()))
+        return {};
+    std::vector<RealSeat> grid;
+    std::set<std::pair<uint32_t, int>> seen;
+    int humans = 0;
+    for (size_t off = 0; off < records.size(); off += rows::kSize) {
+        const uint32_t driver = rows::at<uint32_t>(records, off + rows::kDriver);
+        const uint32_t team = rows::at<uint32_t>(records, off + rows::kTeam);
+        const uint32_t vehicle = rows::at<uint32_t>(records, off + rows::kVehicle);
+        const uint32_t look_key = rows::at<uint32_t>(records, off + rows::kLook);
+        const uint32_t ordinal = rows::at<uint32_t>(records, off + rows::kOrdinal);
+        const uint16_t position = rows::at<uint16_t>(records, off + rows::kPosition);
+        if ((team & 0xffff0000u) == rows::kNoKey || (vehicle & 0xffff0000u) == rows::kNoKey ||
+            !(position >> 8) || (position & 0xff) > 1)
+            return {};
+        const uint32_t look = (look_key & 0xffffu) == 0 && (look_key & 0xffff0000u) != rows::kNoKey
+                                  ? look_key >> 16 : kNoLook;
+        RealSeat seat{driver >> 16, team >> 16, position & 0xff, (ordinal & rows::kHumanBit) != 0, look,
+                      driver & 0xffff00ffu, vehicle};
+        if (!seen.emplace(seat.team, seat.seat).second)
+            return {};
+        humans += seat.human;
+        grid.push_back(seat);
+    }
+    return humans == 1 ? grid : std::vector<RealSeat>{};
+}
+
 // one round's race: the session of the round with the most classified drivers (the race; qualifying, when
 // the round holds one too, has the same count, so the last of equals wins). 1: read, 0: not run yet, -1: bad
-int read_round(uintptr_t round, Round &out, std::string &why)
+int read_round(uintptr_t round, Round &out, std::string &why, std::optional<uint32_t> session_id = {},
+               std::optional<uint32_t> *selected = nullptr)
 {
     out.clear();
     uintptr_t sb = ptr(round + 8), se = ptr(round + 16);
@@ -53,6 +180,10 @@ int read_round(uintptr_t round, Round &out, std::string &why)
     size_t best_n = 0;
     for (size_t k = 0; k < sessions; ++k) {
         uintptr_t s = sb + k * 0x28;
+        if (session_id && u32(s + 0x20) != *session_id)
+            continue;
+        if (session_id && best)
+            return -1;
         size_t n = count(ptr(s + 8), ptr(s + 16), 0x10, 64);
         if (n >= best_n) {
             best_n = n;
@@ -67,18 +198,27 @@ int read_round(uintptr_t round, Round &out, std::string &why)
     }
     // the game counts positions from 0: the winner's record says 0 (seen in game, 9 Nov: Norris 0 with 25 points)
     std::set<int> seen;
+    std::set<uint32_t> driver_keys;
     uintptr_t rb = ptr(best + 8);
     for (size_t i = 0; i < best_n; ++i) {
         uintptr_t at = rb + i * 0x10;
-        uint32_t key = u32(at);
-        int pos = i32(at + 4);
-        if (pos < 0 || pos >= 30 || !seen.insert(pos).second) {
-            why = "positions that don't add up";
+        uint32_t record[4];
+        if (!rows::copy(record, at, sizeof record)) {
+            why = "unreadable classification";
             out.clear();
             return -1;
         }
-        out.push_back({key >> 16, pos + 1, u32(at + 0xc), key & 0xffff00ffu});
+        uint32_t key = record[0];
+        int pos = static_cast<int32_t>(record[1]);
+        if (pos < 0 || pos >= 30 || !seen.insert(pos).second || !driver_keys.insert(key & 0xffff00ffu).second) {
+            why = "duplicate driver keys or invalid positions";
+            out.clear();
+            return -1;
+        }
+        out.push_back({key >> 16, pos + 1, record[3], key & 0xffff00ffu, true});
     }
+    uint32_t id;
+    if (selected && rows::copy(&id, best + 0x20, sizeof id)) *selected = id;
     return 1;
 }
 
@@ -86,11 +226,20 @@ int read_round(uintptr_t round, Round &out, std::string &why)
 // the Addon Browser's rule being the launcher's APIs first. Each round's race is the results session with the most
 // classified drivers, the last of equals in the game's order (qualifying, when the round lists one, has as many), as
 // read_round() does. 1: read, 0: the call isn't there (an older core, an unproven build, off the flow thread), -1: bad
-int read_results_api(std::vector<Round> &rounds, std::string &why, const std::optional<career::Standings> &s)
+int read_results_api(std::vector<Round> &rounds, std::string &why, const std::optional<career::Standings> &s,
+                     std::vector<std::optional<uint32_t>> *sessions = nullptr)
 {
     rounds.clear();
     if (!s)
         return 0;
+    career::State player{};
+    const bool custom_player = career::state(&player) == career::Result::ok && player.loaded && player.has_player &&
+                               (player.player_driver & 0xffu) == 1;
+    const auto pos = career::current_round();
+    const uintptr_t season = custom_player && pos && pos->season_index == s->season_index ? current_season() : 0;
+    const auto calendar = pos && pos->season_index == s->season_index ? calendar_progress(*pos) : CalendarProgress{};
+    const uintptr_t raw = season ? ptr(season + 0x2a8 + 0xd0) : 0;
+    const size_t raw_rounds = raw ? count(raw, ptr(season + 0x2a8 + 0xd8), 0x20, 64) : 0;
     for (int r = 0; r < s->rounds; ++r) {
         // the round's results sessions in the order the drivers list them, and each one's finishes
         std::vector<uint32_t> order;
@@ -111,6 +260,11 @@ int read_results_api(std::vector<Round> &rounds, std::string &why, const std::op
                 best = &by_session[session];
                 best_session = session;
             }
+        const auto final_session = completed_session(calendar, r + 1);
+        if (final_session && by_session.count(*final_session)) {
+            best_session = *final_session;
+            best = &by_session.at(best_session);
+        }
         // Log the GP selection independently of the points awarded across all sessions.
         static std::set<std::string> said;
         if (order.size() > 1) {
@@ -136,6 +290,23 @@ int read_results_api(std::vector<Round> &rounds, std::string &why, const std::op
             }
         Round round = *best;
         std::sort(round.begin(), round.end(), [](const Finish &a, const Finish &b) { return a.position < b.position; });
+        // The SDK omits driver domains. Join only identical classifications from the same season, round and session.
+        if (static_cast<size_t>(r) < raw_rounds) {
+            Round keyed;
+            std::string detail;
+            if (read_round(raw + r * 0x20, keyed, detail, best_session) == 1 && keyed.size() == round.size()) {
+                std::sort(keyed.begin(), keyed.end(), [](const Finish &a, const Finish &b) { return a.position < b.position; });
+                if (std::equal(keyed.begin(), keyed.end(), round.begin(), [](const Finish &a, const Finish &b) {
+                        return a.position == b.position && a.stat == b.stat;
+                    })) {
+                    for (size_t i = 0; i < round.size(); ++i) {
+                        round[i].driver_key = keyed[i].driver_key;
+                        round[i].driver_key_known = true;
+                    }
+                }
+            }
+        }
+        if (sessions) sessions->push_back(best_session);
         rounds.push_back(std::move(round));
     }
     return 1;
@@ -255,11 +426,12 @@ std::optional<career::Standings> read_awards(uintptr_t season, const std::vector
 
 // every round the season has run so far; false when the standings can't be read or don't look right
 bool read_results(std::vector<Round> &rounds, std::string &why, std::optional<career::Standings> *awards = nullptr,
-                  std::vector<uint32_t> *keys = nullptr)
+                  std::vector<uint32_t> *keys = nullptr, std::vector<std::optional<uint32_t>> *sessions = nullptr)
 {
+    if (sessions) sessions->clear();
     // 1.1.52: the launcher's call first; the game's own layout only on a core without it
     auto standings = career::standings();
-    int api = read_results_api(rounds, why, standings);
+    int api = read_results_api(rounds, why, standings, sessions);
     if (awards) {
         if (standings) {
             // Some cores include empty future weekends. Only a published result or award establishes a round.
@@ -289,10 +461,17 @@ bool read_results(std::vector<Round> &rounds, std::string &why, std::optional<ca
         why = "the results don't look like rounds";
         return false;
     }
+    const auto pos = career::current_round();
+    const auto calendar = pos ? calendar_progress(*pos) : CalendarProgress{};
     for (size_t r = 0; r < n; ++r) {
         Round round;
         std::string w;
-        int got = read_round(rb + r * 0x20, round, w);
+        std::optional<uint32_t> selected;
+        int got = 0;
+        if (const auto final_session = completed_session(calendar, static_cast<int>(r + 1)))
+            got = read_round(rb + r * 0x20, round, w, final_session, &selected);
+        if (!got)
+            got = read_round(rb + r * 0x20, round, w, {}, &selected);
         if (got == 0)
             break; // the first round not run yet: the season so far ends here
         if (got < 0) {
@@ -301,6 +480,7 @@ bool read_results(std::vector<Round> &rounds, std::string &why, std::optional<ca
             rounds.clear();
             return false;
         }
+        if (sessions) sessions->push_back(selected);
         rounds.push_back(std::move(round));
     }
     if (awards) *awards = read_awards(season, rounds, keys);
@@ -312,7 +492,7 @@ struct Meeting {
 };
 
 // the player's current secret meeting with another team, when the game has one on his calendar
-bool read_meeting(uint32_t player_stat, Meeting &out)
+bool read_meeting(uint32_t player_key, Meeting &out)
 {
     void *c = career::component("DriverCareerContractsManagerComponent");
     if (!c)
@@ -324,7 +504,8 @@ bool read_meeting(uint32_t player_stat, Meeting &out)
     size_t m = count(mb, me, 0x10, 64);
     for (size_t i = 0; i < m; ++i) {
         uintptr_t dm = ptr(mb + i * 0x10 + 8); // DriverSecretMeetings
-        if (!dm || (u32(dm + 0x40) >> 16) != player_stat)
+        uint32_t driver = 0;
+        if (!dm || !rows::copy(&driver, dm + 0x40, sizeof driver) || (driver & 0xffff00ffu) != player_key)
             continue;
         uintptr_t cur = ptr(dm + 0x18); // SecretMeeting {id, reason +0x14, team +0x20}
         if (!cur)

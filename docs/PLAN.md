@@ -4,7 +4,7 @@ The market work proceeds through PC2, PC3 and PC5. The 2017 display work from PC
 | Phase | Current disposition |
 | --- | --- |
 | PC1 | Research and synthetic reproduction complete. The owner supplies the year. A verifiable lineup-completion signal remains open. |
-| PC2 | Implemented locally. Fresh and resumed synthetic careers exercise full-lineup verification before market activity. |
+| PC2 | Active. Rework the career lifecycle so that verified play and durable slot ownership have independent requirements. |
 | PC3 | Ready for separate planning. Design and test reconciliation on isolated fixtures before considering a live save. |
 | PC4 | 2017 F7 and banner branding delivered in fork PR #2. Broader era, slot-switch and post-history coverage remains. |
 | PC5 | Pending multi-season progression and final-year market handoff tests. |
@@ -18,6 +18,19 @@ The tasks below preserve the batch's original scope. [Verification and merge his
 - Acceptance: documented readiness source (or explicit blocked decision), isolated reproducible failing test and inventory of serialization, branding and market effects. Existing sprint/F2 checks remain green. No production logic edits. Deliver evidence in docs/PROGRESS.md and a local checkpoint.
 
 ## PC2 — Independently verify the active lineup
+
+### Career lifecycle acceptance
+
+1. Bind each loaded Progressive career to its own runtime observations. A new load invalidates the previous career even when the launcher recycles its temporary ID. Year, player, roster, calendar and classification must describe the active career before historical play can advance.
+2. A verified historical career can run in memory while the launcher supplies a temporary ID. Durable storage, career attachments and game-facing changes require an independently verified permanent destination. A temporary ID is never a save key for Progressive market data.
+3. Reconcile identity on normal event and idle-HQ paths. If a permanent destination appears for the same uninterrupted career, preserve verified in-memory progress for an empty destination. Existing durable data is authoritative. Preserve unreadable or contradictory copies. Re-evaluate the grid on a round or season change and before a profile write.
+4. Exercise the complete sequence from an existing round-three career to a fresh year-zero report, late year/lineup, verified provisional play, promotion, reload and another reused temporary slot. Vary callback order. Assert once-only results and news, unchanged unrelated saves, and recovery when missing evidence arrives. Keep simulated-GP handovers, changed seats, season boundaries and ordinary careers under regression coverage.
+5. Enumerate all years in the installed provider catalogue. Verify opening HQ and all scheduled race lineups with named and created drivers, and test the last historical season crossing into the ordinary market. Record the source of each calendar and the limits of fake SDK evidence.
+6. Ship a verified local package after independent review and the full native suites. Record what passed in synthetic careers and what was observed in game separately.
+
+7. Verify observed unscheduled lineups, protected scripted participants, intensity and per-season limits, rejected and confirmed seat writes, and repeated HQ visits across durable and provisional careers.
+
+The PC2.4 follow-up covers the two holds reproduced on EA. For an identified historical career, verify the one created driver's full key and team against career state, and independently verify the other race seats. For a provisional or conflicting market, build a read-only roster from current HQ observations. Persist market activity only after slot, season and full-lineup verification. Test both load paths, a changed AI seat, an unconfirmed player, stale rows and unchanged save copies while held.
 
 1. **PC2.1 · Expected lineup.** Read the target catalogue for the owner-reported year. Resolve each active team's two seats and their expected drivers for this weekend, including stand-ins, returns and moves. Require a unique, complete match to freshly read rows. A custom driver, team choice, calendar or identity that cannot be reconstructed from read-only inputs keeps the market pending.
 2. **PC2.2 · Market lifecycle.** Bind verification to the exact loaded slot, entity, season index, year and weekend. Verify before synchronizing or advancing the market. Retry at idle Team HQ, including a reload that missed season start. Protect both save copies while pending. A legacy market whose year or mode conflicts with the report goes to PC3. A verified final-year handoff can continue to run its ordinary market.

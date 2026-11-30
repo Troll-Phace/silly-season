@@ -8,3 +8,5 @@ Build: Visual Studio MSVC x64 via native/build.bat. quick builds DLL and four th
  
 The project agent profiles set planning to GPT-6.2 Astra medium, implementation to GPT-6.2 Sol high, tests to GPT-6.2 Sol medium, and code and visual review to GPT-6.2 Astra low. Use these defaults unless Anthony requests an override. Native overlay is not React, Base UI not applicable; preserve existing visual grammar. Figma optional only if substantial redesign requested.
 
+
+The historical hybrid tracks verified changes throughout the installed catalogue. Progressive supplies the scheduled lineup, and Silly Season can initiate eligible midseason replacements at the configured intensity.

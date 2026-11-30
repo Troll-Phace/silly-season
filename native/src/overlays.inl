@@ -954,7 +954,7 @@ bool draw_reveal(ov::Paint *p, const ov::Input &in)
     ov::text(p, W / 2, H * 0.06f + (1 - ta) * 20 * k, ui::lifted(ui::ts(58 * k, ui::alpha(0xFFFFFFFF, ta), ov::align::center | ov::align::top, 4 * k), k, 0xE1060080),
              title);
     ov::text(p, W / 2, H * 0.06f + 74 * k, ui::ts(15 * k, ui::alpha(ui::kText2, ta), ov::align::center | ov::align::top, 3 * k),
-             d.real ? (d.es ? "SILLY SEASON  ·  PARRILLA CONFIRMADA" : "SILLY SEASON  ·  GRID CONFIRMED")
+             d.real && !d.historical_forecast ? (d.es ? "SILLY SEASON  ·  PARRILLA CONFIRMADA" : "SILLY SEASON  ·  GRID CONFIRMED")
                     : (d.es ? "SILLY SEASON  ·  PARRILLA PREVISTA" : "SILLY SEASON  ·  PROJECTED GRID"));
     ov::gradient(p, W / 2 - 260 * k * ta, H * 0.06f + 104 * k, 520 * k * ta, 2 * k, 0xE1060000, ui::kRed, true);
     // where each driver is now, and who leaves the grid
@@ -1198,6 +1198,7 @@ void report()
 // render thread: every remembered thing of the overlays, as when the addon loaded
 void reset_paint_state()
 {
+    paint_state::banner_on = false;
     ovl::current = ovl::Show::none;
     ovl::press_shown = ovl::report_shown = ovl::awards_local = ovl::cover_local = 0;
     ovl::press_answered = -1;
@@ -1220,8 +1221,8 @@ void paint(ov::Paint *p, void *)
     last_frame = now;
     dt = std::clamp(dt, 0.0f, 0.1f);
     ov::Input in = ov::input(p);
-    adopt_overlay(); // 1.1.4: the newest data, then no lock while drawing
-    if (int gen = g_ov_generation.load(); gen != ovl::generation_seen) {
+    bool fresh = adopt_overlay() && g_ov.fresh; // 1.1.4: the newest data, then no lock while drawing
+    if (int gen = g_ov_generation.load(); fresh || gen != ovl::generation_seen) {
         ovl::generation_seen = gen;
         reset_paint_state();
     }
