@@ -4,7 +4,7 @@
 // here: that the market's grid follows the game's, that a game save skipped for "nothing changed" never loses a
 // change, that the provisional list is read once, what counts on track, and how long each handler takes.
 //
-//   plugin_test.exe <data/baseline.json> <swofty.json> [verbose | bench]
+//   plugin_test.exe <data/baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle]
 //
 // verbose prints the addon's log as it goes (otherwise only a failed scenario's); bench times the handlers.
 #define SILLY_SEASON_PREVIEW 1
@@ -2631,12 +2631,14 @@ void press_key(::fake::Game &g, const json::Value &baseline)
     end();
 }
 
+#include "progressive_pc1.hpp"
+
 } // namespace
 
 int main(int argc, char **argv)
 {
     if (argc < 3) {
-        std::printf("plugin_test <baseline.json> <swofty.json> [verbose | bench]\n");
+        std::printf("plugin_test <baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle]\n");
         return 2;
     }
     std::string mode = argc > 3 ? argv[3] : "";
@@ -2678,6 +2680,11 @@ int main(int argc, char **argv)
     if (mode == "bench") {
         bench(g, baseline);
         return 0;
+    }
+    if (mode == "pc1" || mode == "pc1-oracle") {
+        progressive_pc1(g, baseline, mode == "pc1-oracle");
+        std::printf("\n%s\n", failures ? "PC1 checks failed" : "all PC1 checks passed");
+        return failures ? 1 : 0;
     }
     registration(g);
     // 1.1.3 (15 Nov): on-track reputation is experimental and off by default; the scenarios below switch it on
@@ -2732,6 +2739,7 @@ int main(int argc, char **argv)
     overlay_hand_over();
     panel_sections();
     grid_seat_states(g, baseline);
+    progressive_pc1(g, baseline, false);
 
     std::printf("\n%s\n", failures ? "plugin_test: FAILURES" : "all plugin checks passed");
     return failures ? 1 : 0;
