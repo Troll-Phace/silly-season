@@ -4,10 +4,10 @@ The market work proceeds through PC2, PC3 and PC5. The 2017 display work from PC
 | Phase | Current disposition |
 | --- | --- |
 | PC1 | Research and synthetic reproduction complete. The owner supplies the year. A verifiable lineup-completion signal remains open. |
-| PC2 | Active. Rework the career lifecycle so that verified play and durable slot ownership have independent requirements. |
+| PC2 | PC2.9 is on fork main. Live acceptance is active. Fresh 2017 play and the round-three scheduled return were confirmed. The first eligible midseason opportunity and persistence after a signing still need an in-game check. |
 | PC3 | Ready for separate planning. Design and test reconciliation on isolated fixtures before considering a live save. |
 | PC4 | 2017 F7 and banner branding delivered in fork PR #2. Broader era, slot-switch and post-history coverage remains. |
-| PC5 | Pending multi-season progression and final-year market handoff tests. |
+| PC5 | Synthetic rollover and final-year handoff checks passed. Multi-season in-game verification remains pending. |
 | PC6 | Branding package verified and existing 2017 EA display confirmed. Full market compatibility acceptance remains open. |
 
 The tasks below preserve the batch's original scope. [Verification and merge history](PROGRESS.md)

@@ -1,8 +1,8 @@
 # Active batch: Progressive Career compatibility
 
 Phase: PC2
-Status: PC2.9 packaged and verified locally on `codex/pc2-lineup-verification`.
-Next action: verify the historical hybrid in EA after a simulated GP and at an eligible midseason HQ. Check the actual game grid and reload after a confirmed signing.
+Status: PC2.9 integrated on the fork’s `main` at `5960908`. The integration tree matches verified feature commit `49622d4`.
+Next action: check Team HQ after round six of the fresh 2017 career. If a signing occurs, verify its seat in the game and after reload.
 
 ## PC2 lineup readiness
 
@@ -82,7 +82,7 @@ The provider-query investigation led to the independent lineup check above. PC1 
 
 ## Fork integration on November 30, 2026
 
-[PR #2](https://github.com/Troll-Phace/silly-season/pull/2) merged feature commit `278b92f` into `codex/pc1` as `32df1a7`. [PR #1](https://github.com/Troll-Phace/silly-season/pull/1) remains open from that branch into `codex/pc-baseline`. Its diff now includes the display fix and diagnostic alongside the original PC1 investigation. The fork's `main` remains at `1c36be1`.
+[PR #2](https://github.com/Troll-Phace/silly-season/pull/2) merged the display fix into `codex/pc1` at `32df1a7`. [PR #1](https://github.com/Troll-Phace/silly-season/pull/1) merged that work into `codex/pc-baseline` at `b076ddb`. [PR #3](https://github.com/Troll-Phace/silly-season/pull/3) merged PC2.9 into `codex/pc1` at `b0d18a2`. Fork main integrates both branch tips, preserving sprint standings, F2 prospects, the project harness and Progressive compatibility history.
 
 The default-grid race is reproduced on the product baseline `7645765`, which includes the sprint standings and F2 prospects changes. The fork comparison branch `codex/pc-baseline` at `9d987cc` adds the project harness. PC1 changes only test code and the investigation records.
 

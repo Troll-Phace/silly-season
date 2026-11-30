@@ -1,6 +1,6 @@
 # Silly Season: Progressive Career compatibility
 
-This is a native C++ F1 25 addon for Swofty Launcher. The user-owned fork is Troll-Phace/silly-season. Its compatibility work is integrated on `codex/pc1` at `32df1a7`, including sprint standings, F2 prospects and the Progressive display-year fix. The tested branding package is `1.1.52+standings.2.f2.1.branding.1`. See [the ledger](PROGRESS.md) for PR destinations and verification.
+This is a native C++ F1 25 addon for Swofty Launcher. The user-owned fork is Troll-Phace/silly-season. The fork’s `main` includes sprint standings, F2 prospects and Progressive compatibility through `1.1.52+standings.2.f2.1.branding.1.pc2.9`. See [the ledger](PROGRESS.md) for PR destinations and verification.
 
 The existing 2017 EA save displays historical team branding at Team HQ. PC2 independently checks the owner-reported season and live lineup before market activity. PC3 covers reconciliation of saves that already persisted the wrong market year. [Phase plan](PLAN.md)
 

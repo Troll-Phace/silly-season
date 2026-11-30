@@ -1,3 +1,9 @@
+# Fork build 1.1.52+standings.2.f2.1.branding.1.pc2.9
+
+- Historical careers follow verified drivers across simulated weekends, scheduled substitutions and unscheduled lineup changes. Current grids and next-season forecasts have separate sections.
+- Mid-season changes can replace eligible AI drivers at the configured intensity while protecting scheduled participants and the player. A signing becomes official after the game confirms the new lineup.
+- Fresh 2017 in-game testing confirmed the round-three Sauber return. Live verification of an addon-initiated signing and reload is pending. [Verification ledger](docs/PROGRESS.md)
+
 # Fork build 1.1.52+standings.2.f2.1.branding.1
 
 - Progressive F7 and banner branding now follow the active career’s reported season. Verified on an existing EA 2017 save. The optional year diagnostic records what the launcher reports at load and Team HQ. [Fork PR #2](https://github.com/Troll-Phace/silly-season/pull/2)
