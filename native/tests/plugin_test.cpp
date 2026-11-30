@@ -4,7 +4,7 @@
 // here: that the market's grid follows the game's, that a game save skipped for "nothing changed" never loses a
 // change, that the provisional list is read once, what counts on track, and how long each handler takes.
 //
-//   plugin_test.exe <data/baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle]
+//   plugin_test.exe <data/baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle | pc2-grid]
 //
 // verbose prints the addon's log as it goes (otherwise only a failed scenario's); bench times the handlers.
 #define SILLY_SEASON_PREVIEW 1
@@ -2638,12 +2638,65 @@ void press_key(::fake::Game &g, const json::Value &baseline)
 
 #include "progressive_pc1.hpp"
 
+void progressive_round_three(::fake::Game &g, const json::Value &baseline)
+{
+    begin("Progressive reload: the year detector recognizes both Sauber lineups at round three");
+    Career c(g, baseline, "f1_career_2026", "f1_career_sw_progressive.driver_career:{round-three}", "lewis_hamilton");
+    c.group = kRealGroup;
+    c.reported_year = 2017;
+    Pc1History history(c);
+    auto &rows = history.historical;
+    auto second = std::find_if(rows.begin(), rows.end(), [&](const Pc1Row &r) {
+        return c.team_of_stat(r.seat.team) == "sauber_26" && r.seat.seat == 1;
+    });
+    check(second != rows.end(), "fixture contains Sauber's second seat");
+    if (second != rows.end()) {
+        Pc1Row wehrlein = *second;
+        wehrlein.driver = "sw17_wehrlein";
+        Pc1Row giovinazzi = wehrlein;
+        giovinazzi.driver = "sw21_giovinazzi";
+        giovinazzi.seat.driver = 2500;
+        giovinazzi.look = 15000;
+        Pc1History::add_look(2017, wehrlein, wehrlein.look);
+        Pc1History::add_look(2017, giovinazzi, giovinazzi.look);
+
+        *second = giovinazzi;
+        Pc1History::publish(rows);
+        g.rounds = 20;
+        g.round = 2;
+        c.load();
+        c.enter_hub();
+        g.frames(2.5);
+        c.game_save();
+        c.unload();
+
+        auto reads_as_2017 = [&](const Pc1Row &expected) {
+            return g_grid_read_now && g_last_seats_owner == rows_owner() && detect_real_year() == 2017 &&
+                std::any_of(g_last_seats.begin(), g_last_seats.end(), [&](const RealSeat &r) {
+                    return r.team == expected.seat.team && r.seat == 1 && r.driver == expected.seat.driver &&
+                           r.look == static_cast<uint32_t>(expected.look);
+                });
+        };
+        g.round = 3;
+        c.load();
+        c.enter_hub();
+        g.frames(2.5);
+        check(reads_as_2017(giovinazzi), "on reload, the stale stand-in still matches 2017");
+        *second = wehrlein;
+        Pc1History::publish(rows);
+        visit(c, g);
+        check(reads_as_2017(wehrlein), "the corrected seat also matches 2017 at the same round");
+        c.unload();
+    }
+    end();
+}
+
 } // namespace
 
 int main(int argc, char **argv)
 {
     if (argc < 3) {
-        std::printf("plugin_test <baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle]\n");
+        std::printf("plugin_test <baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle | pc2-grid]\n");
         return 2;
     }
     std::string mode = argc > 3 ? argv[3] : "";
@@ -2685,6 +2738,11 @@ int main(int argc, char **argv)
     if (mode == "bench") {
         bench(g, baseline);
         return 0;
+    }
+    if (mode == "pc2-grid") {
+        progressive_round_three(g, baseline);
+        std::printf("\n%s\n", failures ? "PC2 grid checks failed" : "all PC2 grid checks passed");
+        return failures ? 1 : 0;
     }
     if (mode == "pc1" || mode == "pc1-oracle") {
         progressive_pc1(g, baseline, mode == "pc1-oracle");
@@ -2745,6 +2803,7 @@ int main(int argc, char **argv)
     panel_sections();
     grid_seat_states(g, baseline);
     progressive_pc1(g, baseline, false);
+    progressive_round_three(g, baseline);
 
     std::printf("\n%s\n", failures ? "plugin_test: FAILURES" : "all plugin checks passed");
     return failures ? 1 : 0;
