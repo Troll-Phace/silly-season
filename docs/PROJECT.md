@@ -2,7 +2,7 @@
 
 This is a native C++ F1 25 addon for Swofty Launcher. The user-owned fork is Troll-Phace/silly-season. The fork’s `main` includes sprint standings, F2 prospects and Progressive compatibility through `1.1.52+standings.2.f2.1.branding.1.pc2.9`. See [the ledger](PROGRESS.md) for PR destinations and verification.
 
-The existing 2017 EA save displays historical team branding at Team HQ. PC2 independently checks the owner-reported season and live lineup before market activity. PC3 covers reconciliation of saves that already persisted the wrong market year. [Phase plan](PLAN.md)
+The existing 2017 EA save displays historical team branding at Team HQ. PC2 independently checks the owner-reported season and live lineup before market activity. PC3 recovers a verifiable legacy market with historical mode off, including the 2017-as-2026 case. Live recovery acceptance belongs to PC6. [Phase plan](PLAN.md)
 
 Build: Visual Studio MSVC x64 via native/build.bat. quick builds DLL and four three-season suites, test builds DLL and full simulation/grid/history/plugin suite, tests omits DLL; plugin/history targets are narrow. Preview: native\build.bat preview native\build\progressive-preview en 6 (build.bat changes cwd to native; prefer an absolute output path). Existing fake_game.hpp, fake_career.hpp, core_stub.cpp. No separately configured lint command; git diff --check is whitespace only. Packaging and install are separate gates, not part of ordinary verification.
  

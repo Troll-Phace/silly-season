@@ -475,7 +475,7 @@ bool progressive_catalogue_valid()
     return years->front().as_int() == g_real_first && previous == g_real_last;
 }
 
-enum class HistoricalGridSource { catalogue, saved_market, live_participants, reservations };
+enum class HistoricalGridSource { catalogue, saved_market, live_participants, reservations, opening_catalogue };
 
 bool check_progressive_grid(int year, int round, int rounds, const std::vector<RealSeat> &seats,
                             HistoricalGridSource source, int calendar_round, progressive_lineup::Reservations *reserved = nullptr)
@@ -547,9 +547,13 @@ bool check_progressive_grid(int year, int round, int rounds, const std::vector<R
                 return false;
         }
     }
+    const bool has_snapshot = source != HistoricalGridSource::reservations && source != HistoricalGridSource::opening_catalogue;
     if (seen_slots.size() != team_stats.size() || grid.size() < 16 ||
-        (source != HistoricalGridSource::reservations && grid.size() != seats.size()) || !unique_drivers(grid))
+        (has_snapshot && grid.size() != seats.size()) || !unique_drivers(grid))
         return false;
+
+    if (source == HistoricalGridSource::opening_catalogue)
+        return true;
 
     if (source == HistoricalGridSource::live_participants)
         return live_seats(seats, grid, pool, team_stats, season);
@@ -629,6 +633,11 @@ bool progressive_lineup_matches(int year, int round, int rounds, const std::vect
     return check_progressive_grid(year, round, rounds, seats, compare_market_grid ? HistoricalGridSource::saved_market
                                                                                 : HistoricalGridSource::catalogue,
                                   calendar_round);
+}
+
+bool progressive_opening_grid_valid(int year)
+{
+    return check_progressive_grid(year, 1, 1, {}, HistoricalGridSource::opening_catalogue, 1);
 }
 
 bool progressive_live_lineup_valid(int year, const std::vector<RealSeat> &seats)

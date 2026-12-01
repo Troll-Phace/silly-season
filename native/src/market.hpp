@@ -227,6 +227,7 @@ struct State {
     // 1.1.3 (15 Nov): goes up by one with every save written: of two copies of one career (the career data and the
     // storage), the higher is the newer. 0: a save from before 1.1.3, taken as before.
     uint64_t revision = 0;
+    uint64_t progressive_recovery_revision = 0; // both copies must agree before opening this revision
     std::string group;      // career data group: f1_career_2026
     std::string career;     // the core's career id
     int year = 2026;

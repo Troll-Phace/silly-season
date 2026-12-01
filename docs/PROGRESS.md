@@ -1,8 +1,35 @@
 # Active batch: Progressive Career compatibility
 
-Phase: PC2
-Status: PC2.9 integrated on the fork’s `main` at `5960908`. The integration tree matches verified feature commit `49622d4`.
-Next action: check Team HQ after round six of the fresh 2017 career. If a signing occurs, verify its seat in the game and after reload.
+PC3 covers recovery of existing misidentified careers. PC2.9 is on fork main at integration commit `5960908`. Its integration tree matches tested feature commit `49622d4`.
+
+## PC3 legacy market recovery
+
+The original PC3 fixture first reproduced the PC2 hold after one classified weekend. The synthetic player earned 25 GP points and eight sprint points. The market said 2026 and ordinary mode, while the permanent career and its historical lineup identified 2017.
+
+The repair starts at idle Team HQ. It checks the owner and entity, calendar, player seat, current field and next year's catalogue. For completed weekends it checks the classified GP, the entrants who raced and the awards used for driver and constructor standings. Irreconcilable past market actions and incomplete evidence keep the slot on hold. The supported source is a losslessly readable schema-1 market with historical mode off and two matching addon copies.
+
+The candidate preserves the player's career record, completed rounds, standings, settings, F2 data, history and news. It corrects the historical year and grid and replaces stale future projections. Before either update, addon storage retains the exact original file and attachment in `careers/<slot>.json.pc3-original`. Recovery verifies each write, rolls the file back if the attachment refuses the update and can finish an interrupted pair after rechecking the evidence.
+
+**Verification on November 30, 2026.** `native\build\plugin_test.exe data/baseline.json swofty.json pc3` passed all 65 assertions. The 33-point sprint weekend survived two reloads at the same revision. The next GP added one start and 25 points. A stock 2026 market before the first GP and a 2017 market with the wrong mode also recovered. An incorrect constructor, a changed classification, an incomplete weekend, an invalid 2018 grid and a corrupt backup each produced zero writes. The focused PC2 grid suite and `native\build.bat quick` passed.
+
+`native\build.bat test` built the DLL and passed simulation, grid, history and plugin tests, including the existing F2 and sprint regressions. The read-only installed catalogue matrix passed across 17 years, 353 calendar rounds per player type and 34 scheduled changes. The configured validator, all 13 framework tests and `git diff --cached --check` passed. The project has no separate lint command. PC3 acceptance used synthetic careers. The existing EA save remains available for a separately authorized PC6 trial.
+
+## Reconciliation against the original batch
+
+The original ledger at `9d987cc` started with an existing 2017 career whose market had been saved as 2026 with historical mode off. Sprint standings and F2 prospects were already present. The plan covered reproducing the cause, preventing recurrence, recovering existing data, correcting the overlay, verifying year transitions and packaging the result.
+
+| Phase | Delivered | Remaining |
+| --- | --- | --- |
+| PC1 · Reproduce | Reproduced early initialization. The provider reports the year. Inspection of Progressive 0.8.12 found no exposed grid-ready verdict. | Research checkpoint complete. PC2 independently verifies the lineup. |
+| PC2 · Prevent recurrence | PC2.9 verifies year, career, player, roster and weekend. Simulated weekend handovers, temporary slots and custom drivers have regression coverage. | Fresh 2017 reached six classified GPs in game. Wider live coverage continues under PC6. |
+| PC3 · Recover existing data | Verified recovery on synthetic 2017-as-2026 and wrong-mode saves, including two reloads, sprint points and the next GP. | A separately authorized live trial belongs to PC6. |
+| PC4 · Historical overlay | Historical year and branding, current and projected grids, and round display shipped. The 2017 Sauber return and 2018 forecast were confirmed in game. | Real Liveries name precedence, additional eras and post-history branding. |
+| PC5 · Progression | Synthetic tests cover historical rollover, the 2025–26 handoff, the installed catalogue and the existing sprint/F2 behavior. | Live season transition, final handoff and reload remain open. |
+| PC6 · Delivery and acceptance | PC2.9 was built, checked, packaged, merged and played. All four native suites, 13 framework tests and the 17-year catalogue matrix passed for the packaged code. | Legacy recovery acceptance follows PC3. More live evidence is needed for other years and an addon-initiated signing surviving reload. |
+
+The fresh-save and simulated-GP holds exposed gaps in PC2. The later approved hybrid expanded seat ownership to allow intensity-driven replacements alongside protected scripted changes. The harness now records the selected agent defaults. The fork integrates that work on main, and the six tickets track outstanding findings. Secret-meeting attribution is a separate follow-up. Observing an optional signing can continue during normal play.
+
+**Round-six observation.** In the fresh 2017 career the addon matched completed and classified session 16, read standings through round six, and saved both market copies. A second HQ visit showed the market at 6/24. Anthony observed no swap. The log does not establish whether a random draw or another eligibility condition determined that outcome.
 
 ## PC2 lineup readiness
 

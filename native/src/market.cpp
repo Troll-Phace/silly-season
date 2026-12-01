@@ -3859,6 +3859,8 @@ Value to_json(const State &st)
     Value v = Value::object();
     v["schema"] = st.schema;
     v["revision"] = static_cast<int64_t>(st.revision);
+    if (st.progressive_recovery_revision)
+        v["progressive_recovery_revision"] = static_cast<int64_t>(st.progressive_recovery_revision);
     v["group"] = st.group;
     v["career"] = st.career;
     v["year"] = st.year;
@@ -4255,6 +4257,9 @@ bool from_json(State &st, const Value &v)
                 out.seat_checks.push_back(c);
         }
     out.revision = static_cast<uint64_t>(v["revision"].as_int(0));
+    if (const auto revision = v["progressive_recovery_revision"].as_int();
+        revision > 0 && static_cast<uint64_t>(revision) <= out.revision)
+        out.progressive_recovery_revision = static_cast<uint64_t>(revision);
     out.key_scheme = static_cast<int>(v["key_scheme"].as_int(1)); // a save from before 15 Nov: the first scheme
     if (const json::Object *cm = v["counted"].if_object()) {
         for (const auto &[season, marks] : *cm)

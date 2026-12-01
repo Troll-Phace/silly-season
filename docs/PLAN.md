@@ -3,9 +3,9 @@ The market work proceeds through PC2, PC3 and PC5. The 2017 display work from PC
 
 | Phase | Current disposition |
 | --- | --- |
-| PC1 | Research and synthetic reproduction complete. The owner supplies the year. A verifiable lineup-completion signal remains open. |
-| PC2 | PC2.9 is on fork main. Live acceptance is active. Fresh 2017 play and the round-three scheduled return were confirmed. The first eligible midseason opportunity and persistence after a signing still need an in-game check. |
-| PC3 | Ready for separate planning. Design and test reconciliation on isolated fixtures before considering a live save. |
+| PC1 | Research and synthetic reproduction complete. The owner supplies the year. Progressive 0.8.12 provides no exposed completion verdict. PC2 independently verifies the lineup. |
+| PC2 | PC2.9 is on fork main. Implementation delivered. Fresh 2017 play reached six classified GPs and the scheduled return was confirmed. Remaining live checks are tracked under PC6. |
+| PC3 | Implemented for identified, verifiable legacy markets. The isolated fixture covers 2017 saved as 2026, two reloads and the following GP. [Recovery evidence](PROGRESS.md#pc3-legacy-market-recovery) |
 | PC4 | 2017 F7 and banner branding delivered in fork PR #2. Broader era, slot-switch and post-history coverage remains. |
 | PC5 | Synthetic rollover and final-year handoff checks passed. Multi-season in-game verification remains pending. |
 | PC6 | Branding package verified and existing 2017 EA display confirmed. Full market compatibility acceptance remains open. |
@@ -41,6 +41,10 @@ The PC2.4 follow-up covers the two holds reproduced on EA. For an identified his
 - PC3.2: implement isolated migration with validation before persistence; use copy/rollback and repeated reload tests. Never run migration against actual save in development. Recompute only proven stale historical metadata, historical rule flag and future moves; no replay of completed rounds or duplicate news.
 - PC3.3: independent fixture simulates 2017 save persisted as 2026/real=false, completed rounds and points; test correct/no-op, mismatch, missing data, malformed input, repeat and retention of sprint and F2 behavior.
 - Acceptance: fixture preserves all protected fields, corrects year/mode and survives roundtrip; corrupt/unconfirmed cases fail closed, no writes on unresolved uncertainty. Run plugin/history/quick. Review before any real-save trial.
+
+The recovery checkpoint belongs at idle Team HQ on a resumed, permanent slot. Bind the saved market to the active entity, season index, weekend, reported year, full scheduled lineup and human driver. Build the candidate from persisted data and use the historical catalogue to derive season metadata and future moves. Preserve classified results, constructor and sprint points, contracts, F2 data, history, news and settings. A saved seat action or contradiction that prevents reliable attribution keeps the market on hold.
+
+Exercise recovery through the normal plugin callbacks with two save copies. Check a valid repair, two reloads, an already correct market, missing or conflicting evidence and a partial persistence failure. Verify the focused fixtures and the native and framework suites before delivering one fork PR for review.
 
 ## PC4 — Historical display identity across F7 and banners
 - PC4.1: inspect RealSeason, Team and existing data/years schema; define season-specific name/code/color mapping for stable slot IDs in history.inl and market.hpp/.cpp. Use validated available era metadata; if color not supplied, use an attributed local map or explicit neutral fallback, not 2026 masquerading as historical.

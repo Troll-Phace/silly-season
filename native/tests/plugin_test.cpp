@@ -4,7 +4,7 @@
 // here: that the market's grid follows the game's, that a game save skipped for "nothing changed" never loses a
 // change, that the provisional list is read once, what counts on track, and how long each handler takes.
 //
-//   plugin_test.exe <data/baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle | pc2-grid]
+//   plugin_test.exe <data/baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle | pc2-grid | pc3]
 //
 // verbose prints the addon's log as it goes (otherwise only a failed scenario's); bench times the handlers.
 #define SILLY_SEASON_PREVIEW 1
@@ -2666,6 +2666,7 @@ void press_key(::fake::Game &g, const json::Value &baseline)
 }
 
 #include "progressive_pc1.hpp"
+#include "progressive_pc3.hpp"
 #include "progressive_catalogue_matrix.hpp"
 #include "progressive_live_roster.hpp"
 
@@ -3296,7 +3297,7 @@ void progressive_grid_checks(::fake::Game &g, const json::Value &baseline)
 int main(int argc, char **argv)
 {
     if (argc < 3) {
-        std::printf("plugin_test <baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle | pc2-grid | pc2-live-catalogue | pc2-catalogue-matrix]\n");
+        std::printf("plugin_test <baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle | pc2-grid | pc3 | pc2-live-catalogue | pc2-catalogue-matrix]\n");
         return 2;
     }
     std::string mode = argc > 3 ? argv[3] : "";
@@ -3342,6 +3343,11 @@ int main(int argc, char **argv)
     if (mode == "pc2-grid") {
         progressive_grid_checks(g, baseline);
         std::printf("\n%s\n", failures ? "PC2 grid checks failed" : "all PC2 grid checks passed");
+        return failures ? 1 : 0;
+    }
+    if (mode == "pc3") {
+        progressive_legacy_recovery(g, baseline);
+        std::printf("\n%s\n", failures ? "PC3 recovery checks failed" : "all PC3 recovery checks passed");
         return failures ? 1 : 0;
     }
     if (mode == "pc2-catalogue-matrix") {
@@ -3414,6 +3420,7 @@ int main(int argc, char **argv)
     panel_sections();
     grid_seat_states(g, baseline);
     progressive_grid_checks(g, baseline);
+    progressive_legacy_recovery(g, baseline);
 
     std::printf("\n%s\n", failures ? "plugin_test: FAILURES" : "all plugin checks passed");
     return failures ? 1 : 0;
