@@ -5,10 +5,10 @@ The market work proceeds through PC2, PC3 and PC5. The 2017 display work from PC
 | --- | --- |
 | PC1 | Research and synthetic reproduction complete. The owner supplies the year. Progressive 0.8.12 provides no exposed completion verdict. PC2 independently verifies the lineup. |
 | PC2 | PC2.9 is on fork main. Implementation delivered. Fresh 2017 play reached six classified GPs and the scheduled return was confirmed. Remaining live checks are tracked under PC6. |
-| PC3 | Implemented for identified, verifiable legacy markets. The isolated fixture covers 2017 saved as 2026, two reloads and the following GP. [Recovery evidence](PROGRESS.md#pc3-legacy-market-recovery) |
+| PC3 | Complete on fork main at `a972201` via [PR #10](https://github.com/Troll-Phace/silly-season/pull/10). The isolated fixture covers 2017 saved as 2026, two reloads and the following GP. [Recovery evidence](PROGRESS.md#pc3-legacy-market-recovery) |
 | PC4 | 2017 F7 and banner branding delivered in fork PR #2. Broader era, slot-switch and post-history coverage remains. |
 | PC5 | Synthetic rollover and final-year handoff checks passed. Multi-season in-game verification remains pending. |
-| PC6 | Branding package verified and existing 2017 EA display confirmed. Full market compatibility acceptance remains open. |
+| PC6 | PC3.1 package verified locally. Earlier EA play confirmed 2017 branding on PC2.9. Live legacy recovery, signing persistence and season transitions remain open. |
 
 The tasks below preserve the batch's original scope. [Verification and merge history](PROGRESS.md)
 

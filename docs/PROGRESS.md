@@ -1,8 +1,10 @@
 # Active batch: Progressive Career compatibility
 
-PC3 covers recovery of existing misidentified careers. PC2.9 is on fork main at integration commit `5960908`. Its integration tree matches tested feature commit `49622d4`.
+PC3 is complete on fork main. On November 30, 2026, [PR #10](https://github.com/Troll-Phace/silly-season/pull/10) merged at `a972201`. Its Git tree matches tested feature commit `3f6ee55`. PC4 historical team naming is the next planned engineering work. Live recovery remains a PC6 acceptance check.
 
 ## PC3 legacy market recovery
+
+**Local addon package.** `dist/alexs.silly-season-1.1.52+standings.2.f2.1.branding.1.pc3.1.swoftyaddon` is 1,238,108 bytes. All 11 archive members matched their inputs byte for byte, including the release DLL and versioned manifest. Package SHA-256 is `6aeff879c0d26c4cc93035e969a08392020130c20900ee72f712fb42b07f805c`.
 
 The original PC3 fixture first reproduced the PC2 hold after one classified weekend. The synthetic player earned 25 GP points and eight sprint points. The market said 2026 and ordinary mode, while the permanent career and its historical lineup identified 2017.
 
@@ -25,7 +27,7 @@ The original ledger at `9d987cc` started with an existing 2017 career whose mark
 | PC3 · Recover existing data | Verified recovery on synthetic 2017-as-2026 and wrong-mode saves, including two reloads, sprint points and the next GP. | A separately authorized live trial belongs to PC6. |
 | PC4 · Historical overlay | Historical year and branding, current and projected grids, and round display shipped. The 2017 Sauber return and 2018 forecast were confirmed in game. | Real Liveries name precedence, additional eras and post-history branding. |
 | PC5 · Progression | Synthetic tests cover historical rollover, the 2025–26 handoff, the installed catalogue and the existing sprint/F2 behavior. | Live season transition, final handoff and reload remain open. |
-| PC6 · Delivery and acceptance | PC2.9 was built, checked, packaged, merged and played. All four native suites, 13 framework tests and the 17-year catalogue matrix passed for the packaged code. | Legacy recovery acceptance follows PC3. More live evidence is needed for other years and an addon-initiated signing surviving reload. |
+| PC6 · Delivery and acceptance | PC3.1 was built, tested, packaged locally and merged. PC2.9 reached six classified GPs in game. | Live legacy recovery on PC3.1 awaits a separately authorized trial. More live evidence is needed for other years and an addon-initiated signing surviving reload. |
 
 The fresh-save and simulated-GP holds exposed gaps in PC2. The later approved hybrid expanded seat ownership to allow intensity-driven replacements alongside protected scripted changes. The harness now records the selected agent defaults. The fork integrates that work on main, and the six tickets track outstanding findings. Secret-meeting attribution is a separate follow-up. Observing an optional signing can continue during normal play.
 
