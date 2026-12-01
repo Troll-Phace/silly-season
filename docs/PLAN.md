@@ -1,14 +1,14 @@
 # Batch PC: Progressive Career compatibility
-The market work proceeds through PC2, PC3 and PC5. The 2017 display work from PC4 was delivered independently after EA verification of the reported year. Live installs and save migration require separate user approval.
+PC4 has merged. PC5 starts with the Progressive 0.9.0 lineup-verification regression before resuming progression acceptance. Live installs and save migration require separate user approval.
 
 | Phase | Current disposition |
 | --- | --- |
 | PC1 | Research and synthetic reproduction complete. The owner supplies the year. Progressive 0.8.12 provides no exposed completion verdict. PC2 independently verifies the lineup. |
 | PC2 | PC2.9 is on fork main. Implementation delivered. Fresh 2017 play reached six classified GPs and the scheduled return was confirmed. Remaining live checks are tracked under PC6. |
 | PC3 | Complete on fork main at `a972201` via [PR #10](https://github.com/Troll-Phace/silly-season/pull/10). The isolated fixture covers 2017 saved as 2026, two reloads and the following GP. [Recovery evidence](PROGRESS.md#pc3-legacy-market-recovery) |
-| PC4 | Implemented and verified for fork PR review. Live display checks remain in PC6. [Branding evidence](PROGRESS.md#pc4-historical-team-identity) |
-| PC5 | Synthetic rollover and final-year handoff checks passed. Multi-season in-game verification remains pending. |
-| PC6 | PC3.1 package verified locally. Earlier EA play confirmed 2017 branding on PC2.9. Live legacy recovery, signing persistence and season transitions remain open. |
+| PC4 | Merged at `5acd2fe` via [PR #11](https://github.com/Troll-Phace/silly-season/pull/11). Live display checks remain in PC6. [Branding evidence](PROGRESS.md#pc4-historical-team-identity) |
+| PC5 | Synthetic rollover and final-year handoff checks passed on the earlier catalogue. The 0.9.0 existing-career hold is the first compatibility task. [Market hold evidence](PROGRESS.md#progressive-090-market-hold) |
+| PC6 | PC3.1 was packaged and was the installed build in the December 1 session. PC4.1 live acceptance, legacy recovery, signing persistence and season transitions remain open. |
 
 The tasks below preserve the batch's original scope. [Verification and merge history](PROGRESS.md)
 
@@ -53,6 +53,7 @@ Exercise recovery through the normal plugin callbacks with two save copies. Chec
 - **Live acceptance.** The earlier 2017 display was confirmed in EA. A different-year slot round trip and post-history branding remain manual checks under PC6, with separate authorization for installation or live save work.
 
 ## PC5 — Multi-year progression and compatibility regression
+- **Progressive 0.9.0 regression.** Reproduce the held 2017 round-six reload and isolate the failing lineup validation. Restore the 0.9.0 catalogue matrix, including scheduled substitutions and the final handoff. Verify that the synthetic market resumes when the lineup is corroborated and that ambiguous lineups preserve both save copies.
 - PC5.1: integrate year transition, midseason changes and calendar length; test historical → historical and final historical → normal market once, including a skipped/unsupported year, reopened save, multiple career IDs and user-created driver stat-ID collision.
 - PC5.2: verify history-only mode never overrides Progressive-owned seat changes; final handoff is explicit, no duplicate results, notifications or transfers. Use synthetic multi-season driver/constructor totals, sprint fixtures and F2 prospect threshold (round 7→8 on 16 rounds).
 - Acceptance: independent plugin/history/grid/sim tests pass including existing Driver Career, My Team/observer and modern careers. Run full native\build.bat test, record exact output. Document known limits and compatibility versions; bounded reviewer on integrated diff.

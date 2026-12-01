@@ -1,6 +1,12 @@
 # Active batch: Progressive Career compatibility
 
-PC3 is complete on fork main. On November 30, 2026, [PR #10](https://github.com/Troll-Phace/silly-season/pull/10) merged at `a972201`. Its Git tree matches tested feature commit `3f6ee55`. PC4 is ready for fork PR review. Live recovery and display checks remain in PC6.
+PC4 is complete on fork main. On December 1, 2026, [PR #11](https://github.com/Troll-Phace/silly-season/pull/11) merged at `5acd2fe`. Its Git tree matches tested feature commit `22c127a`. PC3 merged on November 30 at `a972201`, with the same Git tree as tested feature commit `3f6ee55`. Live recovery and display checks remain in PC6. [PC3 PR #10](https://github.com/Troll-Phace/silly-season/pull/10)
+
+## Progressive 0.9.0 market hold
+
+Anthony reported that the existing 2017 test career returned to Market on hold after updating Progressive, before installing PC4. The November 30 loader log shows Silly Season PC3.1 with Progressive 0.8.12 successfully saving both market copies at round six. The December 1 log shows PC3.1 with Progressive 0.9.0 loading the same career-data ID at round six, revision 18. At 15:16 ET, Team HQ reported that the live lineup failed historical seat verification after checking 20 seats for 2017, weekend 6 of 24. Silly Season logged zero save writes at unload.
+
+The provider subsequently reported that all 20 participants matched for the upcoming round and that no participants were rewritten. The existing synthetic catalogue matrix also fails against 0.9.0 on the PC3 baseline and PC4. The update is the leading explanation for the regression. The logs identify the readiness gate and leave the exact validation mismatch open. PC5 starts by reproducing that mismatch with read-only catalogue inputs and a synthetic round-six reload. [Compatibility backlog](ISSUES.md#progressive-090-compatibility)
 
 ## PC4 historical team identity
 
@@ -37,8 +43,8 @@ The original ledger at `9d987cc` started with an existing 2017 career whose mark
 | PC1 · Reproduce | Reproduced early initialization. The provider reports the year. Inspection of Progressive 0.8.12 found no exposed grid-ready verdict. | Research checkpoint complete. PC2 independently verifies the lineup. |
 | PC2 · Prevent recurrence | PC2.9 verifies year, career, player, roster and weekend. Simulated weekend handovers, temporary slots and custom drivers have regression coverage. | Fresh 2017 reached six classified GPs in game. Wider live coverage continues under PC6. |
 | PC3 · Recover existing data | Verified recovery on synthetic 2017-as-2026 and wrong-mode saves, including two reloads, sprint points and the next GP. | A separately authorized live trial belongs to PC6. |
-| PC4 · Historical overlay | Real Liveries name precedence, era-specific projections and archives, and ordinary branding after handoff verified for fork PR review. The earlier 2017 Sauber return and 2018 forecast were confirmed in game. | Live verification of the PC4 build under PC6. |
-| PC5 · Progression | Synthetic tests cover historical rollover, the 2025–26 handoff, the installed catalogue and the existing sprint/F2 behavior. | Live season transition, final handoff and reload remain open. |
+| PC4 · Historical overlay | Merged in PR #11. Real Liveries name precedence, era-specific projections and archives, and ordinary branding after handoff passed synthetic verification. The earlier 2017 Sauber return and 2018 forecast were confirmed in game. | Live verification of the PC4 build under PC6. |
+| PC5 · Progression | Synthetic tests cover historical rollover, the 2025–26 handoff, the Progressive 0.8.12 catalogue and existing sprint/F2 behavior. | Reproduce the 0.9.0 lineup-verification regression first. Live season transition, final handoff and reload remain open. |
 | PC6 · Delivery and acceptance | PC3.1 was built, tested, packaged locally and merged. PC2.9 reached six classified GPs in game. | Live legacy recovery on PC3.1 awaits a separately authorized trial. More live evidence is needed for other years and an addon-initiated signing surviving reload. |
 
 The fresh-save and simulated-GP holds exposed gaps in PC2. The later approved hybrid expanded seat ownership to allow intensity-driven replacements alongside protected scripted changes. The harness now records the selected agent defaults. The fork integrates that work on main, and the six tickets track outstanding findings. Secret-meeting attribution is a separate follow-up. Observing an optional signing can continue during normal play.
