@@ -859,8 +859,8 @@ void sync_grid(State &st, const std::vector<GridCar> &shown)
     for (Team &t : st.teams) {
         auto it = by_team.find(t.id);
         t.seats = {"", ""};
-        if (t.optional)
-            t.active = it != by_team.end(); // the game shows the team (Konnersport) or doesn't
+        if (t.optional || (st.real && t.stat == -1))
+            t.active = it != by_team.end(); // the current grid determines which of these teams are racing
         if (it == by_team.end())
             continue;
         std::vector<std::string> unplaced, rest;
@@ -2845,6 +2845,9 @@ void real_season(State &st, const RealSeason &now, const RealSeason *next, const
     for (Team &t : st.teams) {
         t.seats = {"", ""};
         auto it = now.grid.find(t.id);
+        // A Progressive team with an SDK-assigned stat only operates in eras where it races.
+        if (t.stat == -1)
+            t.active = it != now.grid.end() && !it->second[0].empty() && !it->second[1].empty();
         if (it == now.grid.end())
             continue;
         for (int k = 0; k < 2; ++k)

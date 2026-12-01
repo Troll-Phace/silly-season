@@ -33,9 +33,19 @@ public:
             people_by_id.emplace(id, Person{stat, std::string(p["ref"].as_string()),
                                            p["default_look"]["stat_id"].as_int(-1)});
         }
+        std::set<uint32_t> team_stats;
         for (const auto &slot : *data["slots"].if_array())
-            teams.emplace(static_cast<int>(slot["slot"].as_int()), Team{std::string(slot["team"].as_string()),
-                          static_cast<uint32_t>(slot["team_stat_id"].as_int())});
+            if (slot["team_stat_id"].as_int() >= 0)
+                team_stats.insert(static_cast<uint32_t>(slot["team_stat_id"].as_int()));
+        uint32_t next_team = 900;
+        for (const auto &slot : *data["slots"].if_array()) {
+            const auto declared = slot["team_stat_id"].as_int();
+            while (team_stats.count(next_team))
+                ++next_team;
+            // Reproduce the core's label lookup for provider-owned teams that have no fixed stat.
+            const uint32_t stat = declared == -1 ? next_team++ : static_cast<uint32_t>(declared);
+            teams.emplace(static_cast<int>(slot["slot"].as_int()), Team{std::string(slot["team"].as_string()), stat});
+        }
     }
 
     void publish(const Grid &grid, Seat player, bool created)

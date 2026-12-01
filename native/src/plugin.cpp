@@ -1399,10 +1399,17 @@ void push_talent_numbers()
 
 int g_player_log_budget = 4; // diagnostic lines about the player, a few per game run
 
+std::optional<uint32_t> allocated_historical_team_stat(const ss::Team &team, int year);
+
 std::string team_by_stat(uint32_t stat)
 {
     const SwoftyCareerOps *ops = career::ops();
     for (const ss::Team &t : g_state.teams) {
+        if (t.stat == -1) {
+            if (g_real_career && allocated_historical_team_stat(t, progressive.year) == stat)
+                return t.id;
+            continue;
+        }
         uint32_t s = static_cast<uint32_t>(t.stat);
         if (ops && ops->version >= 7 && ops->team_stat) {
             uint32_t live = 0;
@@ -2089,6 +2096,27 @@ bool sync_real_grid(const std::vector<RealSeat> *verified = nullptr, bool preser
 #include "game_data.inl"
 // 1.1.0 phase 2: history mode for Progressive Career on the Swofty Seasons
 #include "history.inl"
+
+std::optional<uint32_t> allocated_historical_team_stat(const ss::Team &team, int year)
+{
+    const auto &catalogue = std::as_const(g_real);
+    const auto *slots = catalogue["slots"].if_array();
+    const auto *teams = catalogue["seasons"][std::to_string(year)]["teams"].if_array();
+    if (!slots || !teams)
+        return std::nullopt;
+    for (const auto &slot : *slots) {
+        if (slot["team"].as_string() != team.id || !progressive_allocated_slot(slot))
+            continue;
+        const auto number = slot["slot"].as_int();
+        for (const auto &era_team : *teams) {
+            const auto *drivers = era_team["drivers"].if_array();
+            if (era_team["slot"].as_int() == number && era_team["kind"].as_string() == "real" &&
+                drivers && drivers->size() == 2)
+                return progressive_lineup::resolve_team_stat(slot, &team);
+        }
+    }
+    return std::nullopt;
+}
 
 // 1.1.0: the game's own ratings of each driver
 #include "game_ratings.inl"
@@ -3786,9 +3814,8 @@ std::vector<UiTeam> read_historical_grid(bool es, std::vector<UiTeam> grid)
         });
         if (slot == slots->end())
             return {};
-        const auto &stat = (*slot)["team_stat_id"];
-        if (!stat.is_int() || !valid_stat(stat.as_int()) ||
-            !by_team.emplace(static_cast<uint32_t>(stat.as_int()), by_team.size()).second)
+        const auto stat = progressive_lineup::resolve_team_stat(*slot, g_state.team((*slot)["team"].as_string()));
+        if (!stat || !by_team.emplace(*stat, by_team.size()).second)
             return {};
     }
     if (const auto *changes = season["changes"].if_array())
@@ -5420,7 +5447,7 @@ bool verify_progressive_hq(const std::optional<career::RoundPosition> &pos, Veri
         entity != progressive.entity || progressive.season != pos->season_index || progressive.year < g_real_first)
         return hold("the slot and season report do not match");
     if (!progressive_catalogue_valid())
-        return hold("the Progressive catalogue is incomplete");
+        return hold("the Progressive catalogue is incomplete or has an unsupported schema");
     const bool handed_off = g_state.verified_handoff_year == g_real_last && g_state.year >= g_real_last &&
                             g_state.season_index >= 0 && !g_state.real;
     if (g_state.season_index >= 0) {
@@ -5444,6 +5471,10 @@ bool verify_progressive_hq(const std::optional<career::RoundPosition> &pos, Veri
             return hold("the live lineup failed historical seat verification");
 
         const bool same_season = g_state.real && g_state.season_index == pos->season_index;
+        if (same_season && std::any_of(g_state.teams.begin(), g_state.teams.end(), [&](const ss::Team &team) {
+                return team.stat == -1 && team.active && !allocated_historical_team_stat(team, progressive.year);
+            }))
+            return hold("a saved provider team could not be matched to the active season");
         const bool schedule_now = progressive_lineup_matches(progressive.year, pos->round, pos->rounds, verified.seats);
         const bool market_ahead = same_season && g_state.historical_lineup_round > pos->round;
         const bool same_market_grid = same_season && market_lineup_matches(verified.seats);
@@ -5482,6 +5513,8 @@ bool verify_progressive_hq(const std::optional<career::RoundPosition> &pos, Veri
                     return hold("the live next-round lineup awaits verification of the completed race");
                 }
             } else {
+                if (!progressive_opening_grid_valid(progressive.year))
+                    return hold("the Progressive season's opening catalogue or team identities could not be verified");
                 return hold("the live lineup failed historical seat verification");
             }
         }

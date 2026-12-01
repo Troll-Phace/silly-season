@@ -12,6 +12,17 @@ std::map<int, std::set<uint32_t>> g_real_looks;          // year -> the stat ids
 std::map<int, std::string> g_real_slots;                 // career slot -> the market's team
 int g_real_first = 0, g_real_last = 0;                   // the real years the data covers
 
+// Provider-owned rows use stable labels and can request a stat ID allocated by the core.
+bool progressive_allocated_slot(const json::Value &slot)
+{
+    const auto label = slot["team"].as_string();
+    return slot["team_stat_id"].is_int() && slot["team_stat_id"].as_int() == -1 &&
+           label.size() > 4 && label.size() <= 64 && label.starts_with("swp_") &&
+           std::all_of(label.begin() + 4, label.end(), [](char c) {
+               return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+           });
+}
+
 // drivers of the real seasons the baseline doesn't have (the season addons' own and the ones who left before 2025)
 const std::map<std::string, ss::RealPerson> &real_people()
 {
@@ -46,11 +57,13 @@ const std::map<std::string, ss::RealPerson> &real_people()
         {"sw12_bruno_senna", {"Bruno Senna", "brazil", 1983}},         {"sw12_heikki_kovalainen", {"Heikki Kovalainen", "finland", 1981}},
         {"sw12_vitaly_petrov", {"Vitaly Petrov", "russia", 1984}},     {"sw12_timo_glock", {"Timo Glock", "germany", 1982}},
         {"sw12_pedro_de_la_rosa", {"Pedro de la Rosa", "spain", 1971}}, {"michael_schumacher", {"Michael Schumacher", "germany", 1969}},
+        {"sw12_narain_karthikeyan", {"Narain Karthikeyan", "india", 1977}},
         // 2010 and 2011 (Progressive 0.8.0 and the Swofty Seasons 2010 and 2011, 24 Nov)
         {"sw11_rubens_barrichello", {"Rubens Barrichello", "brazil", 1972}}, {"sw11_nick_heidfeld", {"Nick Heidfeld", "germany", 1977}},
         {"sw11_jarno_trulli", {"Jarno Trulli", "italy", 1974}},       {"sw11_vitantonio_liuzzi", {"Vitantonio Liuzzi", "italy", 1981}},
         {"sw11_sebastien_buemi", {"Sébastien Buemi", "switzerland", 1988}}, {"sw11_jaime_alguersuari", {"Jaime Alguersuari", "spain", 1990}},
         {"sw11_jerome_dambrosio", {"Jérôme d'Ambrosio", "belgium", 1985}}, {"sw10_lucas_di_grassi", {"Lucas di Grassi", "brazil", 1984}},
+        {"sw10_karun_chandhok", {"Karun Chandhok", "india", 1984}},
     };
     return people;
 }
@@ -155,6 +168,63 @@ bool integer(const json::Value &value, int low, int high)
 bool valid_stat(int64_t stat)
 {
     return stat >= 0 && stat <= UINT16_MAX && stat != (rows::kNoKey >> 16);
+}
+
+using SlotDeclarations = std::map<int, const json::Value *>;
+
+std::optional<SlotDeclarations> slot_declarations(const json::Value &catalogue)
+{
+    const auto *slots = catalogue["slots"].if_array();
+    if (!slots || slots->empty())
+        return {};
+    SlotDeclarations declarations;
+    std::set<std::string_view> labels;
+    for (const auto &slot : *slots) {
+        const auto &stat = slot["team_stat_id"];
+        const auto label = slot["team"].as_string();
+        if (!integer(slot["slot"], 1, 12) || !stat.is_int() ||
+            (!valid_stat(stat.as_int()) && !progressive_allocated_slot(slot)) || label.empty())
+            return {};
+        const int position = static_cast<int>(slot["slot"].as_int());
+        const auto known = g_real_slots.find(position);
+        if (known == g_real_slots.end() || known->second != label || !labels.insert(label).second ||
+            !declarations.emplace(position, &slot).second)
+            return {};
+    }
+    return declarations;
+}
+
+std::optional<uint32_t> resolve_team_stat(const json::Value &slot, const ss::Team *team)
+{
+    const auto &declared = slot["team_stat_id"];
+    const bool allocated = progressive_allocated_slot(slot);
+    if (!team || team->optional || team->id != slot["team"].as_string() ||
+        (allocated ? team->stat != -1 : (team->stat == -1 || !declared.is_int() || !valid_stat(declared.as_int()))))
+        return {};
+
+    const auto *ops = career::ops();
+    uint32_t live = 0;
+    if (ops && ops->version >= 7 && ops->team_stat &&
+        ops->team_stat(("game/" + team->id).c_str(), &live) == SWOFTY_ASSET_OK) {
+        if (!valid_stat(live) || (!allocated && live != declared.as_int()))
+            return {};
+        if (allocated) {
+            // A catalogue can omit a stock slot. Its stat still cannot identify a different team.
+            for (const auto &other : g_state.teams) {
+                if (other.stat < 0)
+                    continue;
+                uint32_t stat = 0;
+                if (ops->team_stat(("game/" + other.id).c_str(), &stat) != SWOFTY_ASSET_OK)
+                    stat = static_cast<uint32_t>(other.stat);
+                if (live == stat || (other.optional && live == static_cast<uint32_t>(other.stat)))
+                    return {};
+            }
+        }
+        return live;
+    }
+    if (!allocated && team->stat == declared.as_int())
+        return static_cast<uint32_t>(team->stat);
+    return {};
 }
 
 std::optional<Driver> driver(const json::Value &row, const char *field, const Pool &pool)
@@ -482,14 +552,13 @@ bool check_progressive_grid(int year, int round, int rounds, const std::vector<R
 {
     using namespace progressive_lineup;
     const json::Value &catalogue = g_real;
-    if (!progressive_catalogue_valid() ||
-        (source != HistoricalGridSource::live_participants && (round < 1 || rounds < round || rounds > 64)))
+    if (!progressive_catalogue_valid() || round < 1 || rounds < round || rounds > 64)
         return false;
     const json::Value &season = catalogue["seasons"][std::to_string(year)];
     const auto *teams = season["teams"].if_array();
-    const auto *slots = catalogue["slots"].if_array();
+    const auto declarations = slot_declarations(catalogue);
     const auto *people = catalogue["pool"].if_array();
-    if (!teams || !slots || !people)
+    if (!teams || !declarations || !people)
         return false;
 
     Pool pool;
@@ -503,30 +572,9 @@ bool check_progressive_grid(int year, int round, int rounds, const std::vector<R
             return false;
     }
 
+    Grid grid;
     std::map<int, uint32_t> team_stats;
     std::set<uint32_t> stats;
-    std::set<std::string_view> labels;
-    const SwoftyCareerOps *ops = career::ops();
-    for (const json::Value &slot : *slots) {
-        const auto &stat = slot["team_stat_id"];
-        const auto label = slot["team"].as_string();
-        if (!integer(slot["slot"], 1, 12) || !stat.is_int() || !valid_stat(stat.as_int()) || label.empty())
-            return false;
-        const int position = static_cast<int>(slot["slot"].as_int());
-        const auto known = g_real_slots.find(position);
-        const ss::Team *team = g_state.team(label);
-        if (known == g_real_slots.end() || known->second != label || !team || team->optional)
-            return false;
-        uint32_t expected_stat = static_cast<uint32_t>(team->stat), live_stat = 0;
-        if (ops && ops->version >= 7 && ops->team_stat &&
-            ops->team_stat(("game/" + std::string(label)).c_str(), &live_stat) == SWOFTY_ASSET_OK)
-            expected_stat = live_stat;
-        if (expected_stat != static_cast<uint32_t>(stat.as_int()) || !labels.insert(label).second ||
-            !stats.insert(expected_stat).second || !team_stats.emplace(position, expected_stat).second)
-            return false;
-    }
-
-    Grid grid;
     std::set<int> seen_slots;
     for (const json::Value &team : *teams) {
         if (!integer(team["slot"], 1, 12))
@@ -534,9 +582,23 @@ bool check_progressive_grid(int year, int round, int rounds, const std::vector<R
         const int slot = static_cast<int>(team["slot"].as_int());
         const auto *drivers = team["drivers"].if_array();
         const auto kind = team["kind"].as_string();
-        if (!team_stats.count(slot) || !seen_slots.insert(slot).second || !drivers)
+        const auto declaration = declarations->find(slot);
+        if (declaration == declarations->end() || !seen_slots.insert(slot).second || !drivers)
             return false;
-        if (kind == "filler" && drivers->empty())
+        const auto &slot_row = *declaration->second;
+        const auto *market_team = g_state.team(slot_row["team"].as_string());
+        const bool filler = kind == "filler" && drivers->empty();
+        // This provider-owned row has no race seats in later years. Its allocated stat is irrelevant there.
+        if (filler && progressive_allocated_slot(slot_row)) {
+            if (market_team && (market_team->stat != -1 || market_team->optional))
+                return false;
+            continue;
+        }
+        const auto expected_stat = resolve_team_stat(slot_row, market_team);
+        if (!expected_stat || !stats.insert(*expected_stat).second)
+            return false;
+        team_stats.emplace(slot, *expected_stat);
+        if (filler)
             continue;
         if (kind != "real" || drivers->size() != 2)
             return false;
@@ -548,25 +610,26 @@ bool check_progressive_grid(int year, int round, int rounds, const std::vector<R
         }
     }
     const bool has_snapshot = source != HistoricalGridSource::reservations && source != HistoricalGridSource::opening_catalogue;
-    if (seen_slots.size() != team_stats.size() || grid.size() < 16 ||
+    if (seen_slots.size() != declarations->size() || grid.size() < 16 ||
         (has_snapshot && grid.size() != seats.size()) || !unique_drivers(grid))
+        return false;
+
+    const auto *changes = season["changes"].if_array();
+    if (!changes && (season.contains("changes") || year != g_real_last))
         return false;
 
     if (source == HistoricalGridSource::opening_catalogue)
         return true;
 
-    if (source == HistoricalGridSource::live_participants)
-        return live_seats(seats, grid, pool, team_stats, season);
-
-    const auto *changes = season["changes"].if_array();
-    if (!changes && (season.contains("changes") || year != g_real_last))
-        return false;
     bool player_seat_changed = false;
     if (changes && !changes->empty()) {
         const auto *calendar = season["calendar"].if_array();
         const Grid base = grid;
         if (!calendar || !round_grid(*changes, *calendar, round, calendar_round ? calendar_round : round, rounds, pool, grid, reserved))
             return false;
+        // Independent participant evidence can confirm a different roster after the schedule is validated.
+        if (source == HistoricalGridSource::live_participants)
+            return live_seats(seats, base, pool, team_stats, season);
         // Progressive can fit the field around the player. A scheduled change
         // must not explain the player's own identity or placement.
         for (const RealSeat &seat : seats) {
@@ -584,6 +647,8 @@ bool check_progressive_grid(int year, int round, int rounds, const std::vector<R
         }
     }
 
+    if (source == HistoricalGridSource::live_participants)
+        return live_seats(seats, grid, pool, team_stats, season);
     if (source == HistoricalGridSource::reservations) return true;
 
     std::map<std::pair<uint32_t, int>, std::pair<uint32_t, uint32_t>> expected;
@@ -642,7 +707,9 @@ bool progressive_opening_grid_valid(int year)
 
 bool progressive_live_lineup_valid(int year, const std::vector<RealSeat> &seats)
 {
-    return check_progressive_grid(year, 0, 0, seats, HistoricalGridSource::live_participants, 0);
+    const auto pos = career::current_round();
+    return pos && check_progressive_grid(year, pos->round, pos->rounds, seats,
+                                        HistoricalGridSource::live_participants, pos->round);
 }
 
 // On a first visit to an already-divergent save, confirm the year through the
@@ -944,6 +1011,19 @@ ss::RealContext real_context(const ss::RealSeason &now, const ss::RealSeason *ne
 // every driver of the real seasons is in the market from the start, with his name
 void real_people_in(ss::State &st)
 {
+    if (const auto slots = progressive_lineup::slot_declarations(g_real); slots && progressive_catalogue_valid())
+        for (const auto &[position, slot] : *slots) {
+            const auto id = (*slot)["team"].as_string();
+            if (!progressive_allocated_slot(*slot) || st.team(id))
+                continue;
+            ss::Team team;
+            team.id = id;
+            team.name = name_from_label(team.id);
+            team.family = team.id;
+            team.stat = -1;
+            team.active = false; // The season activates the team only when it races.
+            st.teams.push_back(std::move(team));
+        }
     const auto &people = real_people();
     if (const json::Array *pool = g_real["pool"].if_array())
         for (const json::Value &p : *pool) {

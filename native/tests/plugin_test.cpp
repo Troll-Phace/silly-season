@@ -2669,6 +2669,7 @@ void press_key(::fake::Game &g, const json::Value &baseline)
 #include "progressive_pc3.hpp"
 #include "progressive_catalogue_matrix.hpp"
 #include "progressive_live_roster.hpp"
+#include "progressive_pc5.hpp"
 
 void progressive_completed_weekend_reload(::fake::Game &g, const json::Value &baseline)
 {
@@ -3510,7 +3511,7 @@ void progressive_grid_checks(::fake::Game &g, const json::Value &baseline)
 int main(int argc, char **argv)
 {
     if (argc < 3) {
-        std::printf("plugin_test <baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle | pc2-grid | pc3 | pc4 | pc2-live-catalogue | pc2-catalogue-matrix]\n");
+        std::printf("plugin_test <baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle | pc2-grid | pc3 | pc4 | pc5 | pc2-live-catalogue | pc2-catalogue-matrix]\n");
         return 2;
     }
     std::string mode = argc > 3 ? argv[3] : "";
@@ -3567,6 +3568,11 @@ int main(int argc, char **argv)
         progressive_branding(g, baseline);
         progressive_final_year(g, baseline);
         std::printf("\n%s\n", failures ? "PC4 branding checks failed" : "all PC4 branding checks passed");
+        return failures ? 1 : 0;
+    }
+    if (mode == "pc5") {
+        progressive_slot_update(g, baseline);
+        std::printf("\n%s\n", failures ? "PC5 compatibility checks failed" : "all PC5 compatibility checks passed");
         return failures ? 1 : 0;
     }
     if (mode == "pc2-catalogue-matrix") {
@@ -3641,6 +3647,7 @@ int main(int argc, char **argv)
     progressive_grid_checks(g, baseline);
     progressive_legacy_recovery(g, baseline);
     progressive_branding(g, baseline);
+    progressive_slot_update(g, baseline);
 
     std::printf("\n%s\n", failures ? "plugin_test: FAILURES" : "all plugin checks passed");
     return failures ? 1 : 0;

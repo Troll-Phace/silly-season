@@ -15,6 +15,6 @@ Track each finding in the [fork issue tracker](https://github.com/Troll-Phace/si
 
 ## Progressive 0.9.0 compatibility
 
-**High severity, open in PC5.** The existing 2017 career saved at round six with PC3.1 and Progressive 0.8.12. Under PC3.1 and Progressive 0.9.0, the same loaded career-data ID reached Team HQ and failed historical seat verification with 20 seats checked. The addon's unload log records zero save writes. The exact mismatch is unconfirmed. [Live evidence](PROGRESS.md#progressive-090-market-hold)
+**High severity.** The existing 2017 career saved at round six with PC3.1 and Progressive 0.8.12. Under PC3.1 and Progressive 0.9.0, the same loaded career-data ID reached Team HQ and failed historical seat verification with 20 seats checked. The addon's unload log records zero save writes. The old verifier rejected the runtime allocation marker on the newly declared but empty HRT slot. [Live evidence and fix](PROGRESS.md#progressive-090-market-hold)
 
-The installed 0.9.0 catalogue matrix also fails on the PC3 baseline and PC4, including the 2025–2026 transition. The separate history suite reports missing nationality or age for the catalogue's Chandhok and Karthikeyan IDs. PC4's read-only branding sweep passed. Close the lineup regression after a synthetic round-six reload and the 0.9.0 matrix pass, with a separately authorized in-game confirmation in PC6.
+The PC5 slot resolver distinguishes dormant entries from active teams with a runtime-assigned stat, and the history metadata covers the two drivers newly represented by HRT. The synthetic round-six reload and 0.9.0 matrix cover the correction. Confirm the existing test save in-game under PC6 before closing live acceptance.
