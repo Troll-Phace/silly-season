@@ -4,7 +4,7 @@
 // here: that the market's grid follows the game's, that a game save skipped for "nothing changed" never loses a
 // change, that the provisional list is read once, what counts on track, and how long each handler takes.
 //
-//   plugin_test.exe <data/baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle | pc2-grid | pc3]
+//   plugin_test.exe <data/baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle | pc2-grid | pc3 | pc4]
 //
 // verbose prints the addon's log as it goes (otherwise only a failed scenario's); bench times the handlers.
 #define SILLY_SEASON_PREVIEW 1
@@ -3216,6 +3216,14 @@ void progressive_final_year(::fake::Game &g, const json::Value &baseline)
     c.group = kRealGroup;
     c.reported_year = 2026;
     Pc1History fixture(c);
+    teams::Identity final_identity;
+    final_identity.names.title = Text::literal("Final Year Aston Martin");
+    final_identity.names.code = "FAM";
+    final_identity.colours.menu = Colour("#4B6C8F");
+    g.registry.stock(teams::identities, "pc4_final", final_identity);
+    for (auto &row : *g_real["seasons"]["2026"]["teams"].if_array())
+        if (g_real_slots.at(static_cast<int>(row["slot"].as_int())) == "forceindia_26")
+            row["team_ref"] = "game/pc4_final";
     Pc1History::publish(fixture.initial);
     c.load();
     c.enter_hub();
@@ -3236,6 +3244,9 @@ void progressive_final_year(::fake::Game &g, const json::Value &baseline)
     const auto file = g.files.find(storage_path(c.id));
     check(file != g.files.end() && json::parse(file->second)["verified_handoff_year"].as_int() == 2026,
           "the verified handoff marker persists in the save");
+    const auto *last_era = g_ov.team_card("forceindia_26");
+    check(last_era && last_era->name == "Final Year Aston Martin" && last_era->code == "FAM" && last_era->col == 0x4B6C8F,
+          "the final catalogue year keeps its effective brand when the regular market takes over");
     c.unload();
 
     auto &first = rows[rows.size() - 2];
@@ -3263,7 +3274,209 @@ void progressive_final_year(::fake::Game &g, const json::Value &baseline)
           "the verified ordinary market advances to 2027 while the provider still reports 2026");
     check(g_ov.display_year == 2027 && g_ov.year == 2027 && !g_ov.waiting_year && !g_ov.waiting_lineup,
           "the active post-handoff overlay shows the ordinary market's 2027 season");
+    const auto *ordinary = g_ov.team_card("forceindia_26");
+    const auto *saved = g_state.team("forceindia_26");
+    check(ordinary && saved && ordinary->name != "Final Year Aston Martin" && ordinary->name == saved->name &&
+              ordinary->code == saved->code && ordinary->col == saved->colour,
+          "post-handoff active cards take ordinary market identity even while the owner still reports the last catalogue year");
     c.unload();
+    end();
+}
+
+void progressive_branding(::fake::Game &g, const json::Value &baseline)
+{
+    begin("PC4: one historical identity across team views and news in two languages");
+    const char *renault = "renault_26", *force_india = "forceindia_26", *sauber = "sauber_26";
+    const char *base_key = "lng_pc4_renaught", *real_key = "lng_pc4_renault";
+    const std::string base_ref = "fixture.season-2017/lotus";
+    static std::map<std::string, std::string> records, names;
+    records.clear();
+    names = {{base_key, "Renaught"}, {real_key, "Renault"}};
+    const auto old_registry = g.api.registry;
+    const auto old_text = g.lang_t.text;
+    const auto old_lang_version = lang::detail::forced_version().load();
+    static const auto read_text = [](const std::string &value, char *out, size_t cap, size_t *len) {
+        *len = value.size();
+        if (cap <= *len)
+            return int(SWOFTY_TOO_SMALL);
+        std::memcpy(out, value.c_str(), *len + 1);
+        return int(SWOFTY_ASSET_OK);
+    };
+    SwoftyRegistry effective = *old_registry;
+    effective.get = [](const char *registry, const char *id, char *out, size_t cap, size_t *len) {
+        const auto it = records.find(id);
+        if (std::string_view(registry) != "team.identity@1" || it == records.end())
+            return ::fake::game->registry.registry_table()->get(registry, id, out, cap, len);
+        return read_text(it->second, out, cap, len);
+    };
+    g.api.registry = &effective;
+    g.lang_t.text = [](const char *key, char *out, size_t cap, size_t *len) {
+        const auto it = names.find(key);
+        return it == names.end() ? int(SWOFTY_ASSET_UNAVAILABLE) : read_text(it->second, out, cap, len);
+    };
+    lang::detail::set_version(2);
+    auto publish_team = [&](const std::string &ref, const Text &title, const char *code, const char *colour) {
+        teams::Identity identity;
+        identity.names.title = title;
+        identity.names.code = code;
+        identity.colours.menu = Colour(colour);
+        records[ref] = swofty::to_json(identity);
+    };
+    publish_team(base_ref, Text::key(base_key), "REN", "#F6C900");
+    publish_team("game/pc1_force", Text::literal("Force India"), "FOR", "#F596C8");
+    records["fixture.season-2017/sauber"] = R"({"names":{"title":"lng_pc4_missing","code":"lng_pc4_raw"},"colours":{"menu":"#zzzzzz"}})";
+    publish_team("fixture.season-2018/team5", Text::literal("Racing Point Force India"), "RPF", "#F5AACC");
+    publish_team("fixture.season-2018/lotus", Text::literal("Renault Sport"), "RSP", "#EEC800");
+
+    Career original(g, baseline, "f1_career_2026", "driver_career_sw_progressive:1717171717171717", "lewis_hamilton");
+    original.group = kRealGroup;
+    original.reported_year = 2017;
+    Pc1History fixture(original);
+    auto set_brand = [&](int year, const char *team, const char *name, const char *code, const std::string &ref) {
+        for (auto &row : *g_real["seasons"][std::to_string(year)]["teams"].if_array()) {
+            if (g_real_slots.at(static_cast<int>(row["slot"].as_int())) != team)
+                continue;
+            row["name"] = name;
+            row["code"] = code;
+            row["team_ref"] = ref;
+        }
+    };
+    set_brand(2017, renault, "Renaught", "REN", base_ref);
+    set_brand(2017, sauber, "Sauber", "SAU", "fixture.season-2017/sauber");
+    set_brand(2018, renault, "Renaught Sport", "RSP", "fixture.season-2018/lotus");
+    set_brand(2018, force_india, "Racing Point Force Idea", "RP", "fixture.season-2018/team5");
+    auto open = [&](Career &c, const std::vector<Pc1Row> &rows) {
+        Pc1History::publish(rows);
+        g.rounds = 20;
+        c.load();
+        c.enter_hub();
+        g.frames(2.5);
+    };
+    auto team_matches = [](const std::vector<UiTeam> &rows, const char *id, const char *name, const char *code, uint32_t colour) {
+        const auto it = std::find_if(rows.begin(), rows.end(), [&](const UiTeam &team) { return team.id == id; });
+        return it != rows.end() && it->name == name && it->code == code && it->col == colour;
+    };
+    auto card_matches = [](const char *id, const char *name, const char *code, uint32_t colour) {
+        const auto *card = g_ov.team_card(id);
+        return card && card->name == name && card->code == code && card->col == colour;
+    };
+    open(original, fixture.historical);
+    check(pc1_mode(2017, true) && team_matches(g_ov.teams, force_india, "Force India", "FOR", 0xF596C8) &&
+              team_matches(g_ov.teams, sauber, "Sauber", "SAU", 0x808080),
+          "the 2017 grid uses Force India's effective color and falls back for Sauber's raw name, raw code and malformed colour");
+    check(card_matches(renault, "Renaught", "REN", 0xF6C900), "the season-pack-only registry supplies its own localized title");
+    check(team_matches(g_ov.grid, force_india, "Racing Point Force India", "RPF", 0xF5AACC),
+          "the 2018 forecast uses the next year's identity on the same slot");
+    g.pick("menu", "parrilla");
+    check(g_report.find("Racing Point Force India") != std::string::npos && g_report.find("Renault Sport") != std::string::npos,
+          "the legacy grid report uses the same projected season's brands");
+
+    ss::report_meeting(g_state, renault);
+    auto &meeting = g_state.news.back();
+    meeting.kind = "staff"; // deliver the production headline and body through the breaking-news queue as well
+    meeting.official = true;
+    meeting.to = renault;
+    const auto stored_story = meeting;
+    auto final_grid = stored_story;
+    final_grid.id = g_state.next_news_id++;
+    final_grid.kind = "grid";
+    final_grid.official = false;
+    final_grid.title_en = "2018 GRID";
+    final_grid.title_es = "PARRILLA 2018";
+    final_grid.body_en = final_grid.body_es = "Renaught\nForce India\nCode Renaughton is unchanged.";
+    g_state.news.push_back(final_grid);
+    g_state.history.push_back({2017, 1, original.human, force_india, renault, "transfer"});
+    ss::localize(g_state, true); // keep both pre-existing localized strings through the fixture's save and reload
+    original.game_save();
+    original.unload();
+
+    // The fake registry now exposes the merged record with the companion's localization key.
+    publish_team(base_ref, Text::key(real_key), "REN", "#F6C900");
+    open(original, fixture.historical);
+    auto shown_story = [&]() -> const UiNews * {
+        const auto it = std::find_if(g_ov.news.begin(), g_ov.news.end(), [&](const UiNews &story) { return story.id == stored_story.id; });
+        return it == g_ov.news.end() ? nullptr : &*it;
+    };
+    const auto *en = shown_story();
+    check(en && en->title == "SECRET MEETING WITH RENAULT?" && en->body.find("Renault") != std::string::npos &&
+              en->body.find("Renaught") == std::string::npos && card_matches(renault, "Renault", "REN", 0xF6C900),
+          "the English headline, ticker's news item, body and team card agree on the merged name");
+    const auto shown_banner = std::find_if(g_ov.banners.begin(), g_ov.banners.end(), [&](const UiBanner &banner) {
+        return banner.story.id == stored_story.id;
+    });
+    check(shown_banner != g_ov.banners.end() && shown_banner->story.title == "SECRET MEETING WITH RENAULT?" &&
+              shown_banner->story.body.find("Renault") != std::string::npos && shown_banner->brand &&
+              shown_banner->brand->name == "Renault" && shown_banner->brand->code == "REN" && shown_banner->brand->colour == 0xF6C900,
+          "the breaking overlay uses the same resolved uppercase headline and mixed-case body");
+    const auto shown_grid = std::find_if(g_ov.news.begin(), g_ov.news.end(), [&](const UiNews &story) { return story.id == final_grid.id; });
+    check(shown_grid != g_ov.news.end() && shown_grid->title == "2018 GRID" &&
+              shown_grid->body == "Renault Sport\nRacing Point Force India\nCode Renaughton is unchanged.",
+          "a final-grid story uses next-year brands and leaves a name embedded in another word alone");
+
+    const auto saved_file = g.files.at(storage_path(original.id));
+    const auto saved_core = g.career_data.at(original.id + "|" + kAddon);
+    const auto writes = g.data_sets;
+    g.pick("menu", "noticias");
+    check(g_report.find("SECRET MEETING WITH RENAULT?") != std::string::npos && g_report.find("RENAUGHT?") == std::string::npos,
+          "the Team HQ news report uses the same resolved headline and body");
+    auto spanish = settings();
+    spanish.lang = "es";
+    ss::localize(g_state, true);
+    update_overlay(spanish, false);
+    const auto *es = shown_story();
+    check(es && es->title == "REUNIÓN SECRETA CON RENAULT" && es->body.find("Renault") != std::string::npos &&
+              card_matches(renault, "Renault", "REN", 0xF6C900),
+          "the Spanish snapshot uses the same team identity in the localized story and card");
+    const auto stored = std::find_if(g_state.news.begin(), g_state.news.end(), [&](const ss::NewsItem &story) {
+        return story.id == stored_story.id;
+    });
+    check(stored != g_state.news.end() && stored->title_en == stored_story.title_en && stored->body_en == stored_story.body_en &&
+              stored->title_es == stored_story.title_es && stored->body_es == stored_story.body_es &&
+              g_state.team(renault) && g_state.team(renault)->name == "Renaught" && g_state.history.back().to == renault &&
+              g.files.at(storage_path(original.id)) == saved_file && g.career_data.at(original.id + "|" + kAddon) == saved_core &&
+              g.data_sets == writes && g.seat_log.empty(),
+          "rendering both languages preserves the original stored story, stable team ID and both market copies");
+    original.unload();
+
+    Career later(g, baseline, "f1_career_2026", "driver_career_sw_progressive:1818181818181818", "lewis_hamilton");
+    later.group = kRealGroup;
+    later.reported_year = 2018;
+    auto later_rows = fixture.historical;
+    for (auto &row : later_rows)
+        row.look += 1000;
+    open(later, later_rows);
+    check(pc1_mode(2018, true) && card_matches(renault, "Renault Sport", "RSP", 0xEEC800) &&
+              card_matches(force_india, "Racing Point Force India", "RPF", 0xF5AACC),
+          "switching careers keeps the stable slots and displays only their new era's brands");
+    ss::NewsItem archive = stored_story;
+    archive.id = g_state.next_news_id++;
+    const auto archive_id = archive.id;
+    g_state.news.push_back(std::move(archive));
+    g_state.history.push_back({2017, 1, later.human, force_india, renault, "transfer"});
+    g.pick("menu", "noticias");
+    check(!g_ov.news.empty() && g_ov.news.front().title == "SECRET MEETING WITH RENAULT?" && g_ov.news.front().team_colour == 0xF6C900 &&
+              !g_ov.history.empty() && g_ov.history.front().from == "Force India" && g_ov.history.front().from_code == "FOR" &&
+              g_ov.history.front().to == "Renault" && g_ov.history.front().to_col == 0xF6C900,
+          "an archived story and transfer retain their historical identity in the later career display");
+    const auto archived_banner = std::find_if(g_ov.banners.begin(), g_ov.banners.end(), [&](const UiBanner &banner) {
+        return banner.story.id == archive_id;
+    });
+    check(archived_banner != g_ov.banners.end() && archived_banner->brand && archived_banner->brand->name == "Renault" &&
+              archived_banner->brand->code == "REN" && archived_banner->brand->colour == 0xF6C900,
+          "an older banner keeps its original era's badge instead of taking the current team's badge");
+    later.unload();
+    g.round = 1;
+    open(original, fixture.historical);
+    check(pc1_mode(2017, true) && card_matches(renault, "Renault", "REN", 0xF6C900) && card_matches(force_india, "Force India", "FOR", 0xF596C8),
+          "the 2017 round trip restores its own naming and colors without 2018 leakage");
+    publish_team("fixture.season-2017/sauber", Text::literal("Sauber"), "SAU", "#000000");
+    update_overlay(settings(), false);
+    check(card_matches(sauber, "Sauber", "SAU", 0x000000), "a declared black menu colour is distinct from missing colour");
+    original.unload();
+
+    g.api.registry = old_registry;
+    g.lang_t.text = old_text;
+    lang::detail::set_version(old_lang_version);
     end();
 }
 
@@ -3297,7 +3510,7 @@ void progressive_grid_checks(::fake::Game &g, const json::Value &baseline)
 int main(int argc, char **argv)
 {
     if (argc < 3) {
-        std::printf("plugin_test <baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle | pc2-grid | pc3 | pc2-live-catalogue | pc2-catalogue-matrix]\n");
+        std::printf("plugin_test <baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle | pc2-grid | pc3 | pc4 | pc2-live-catalogue | pc2-catalogue-matrix]\n");
         return 2;
     }
     std::string mode = argc > 3 ? argv[3] : "";
@@ -3348,6 +3561,12 @@ int main(int argc, char **argv)
     if (mode == "pc3") {
         progressive_legacy_recovery(g, baseline);
         std::printf("\n%s\n", failures ? "PC3 recovery checks failed" : "all PC3 recovery checks passed");
+        return failures ? 1 : 0;
+    }
+    if (mode == "pc4") {
+        progressive_branding(g, baseline);
+        progressive_final_year(g, baseline);
+        std::printf("\n%s\n", failures ? "PC4 branding checks failed" : "all PC4 branding checks passed");
         return failures ? 1 : 0;
     }
     if (mode == "pc2-catalogue-matrix") {
@@ -3421,6 +3640,7 @@ int main(int argc, char **argv)
     grid_seat_states(g, baseline);
     progressive_grid_checks(g, baseline);
     progressive_legacy_recovery(g, baseline);
+    progressive_branding(g, baseline);
 
     std::printf("\n%s\n", failures ? "plugin_test: FAILURES" : "all plugin checks passed");
     return failures ? 1 : 0;

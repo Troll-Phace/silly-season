@@ -1,8 +1,8 @@
 // Checks history mode with Progressive Career on the Swofty Seasons' own data (its data/years.json, read from
 // the installed addon): a 2021 season told through to 2022's real grid, then the hand-over after 2026.
-// Skips (passes) when the addon isn't installed on this PC.
+// Synthetic branding fixtures always run. The optional installed market checks need the Progressive catalogue.
 //
-//   history_test.exe <data/baseline.json>
+//   history_test.exe <data/baseline.json> [pc4]
 #define SILLY_SEASON_PREVIEW 1
 #include "../src/plugin.cpp"
 
@@ -32,10 +32,94 @@ static bool news_has(const char *kind, const char *text)
     return false;
 }
 
+static void check_historical_brands()
+{
+    std::printf("synthetic team metadata keeps names, codes and colours bound to their era\n");
+    g_real_slots = {{1, "renault_26"}, {2, "sauber_26"}, {3, "forceindia_26"}, {5, "mclaren_26"},
+                    {6, "gm_cadillac_26"}, {7, "mercedes_26"}, {8, "tororosso_26"}, {9, "redbull_26"}, {10, "redbull_26"}};
+    g_real = json::parse(R"({"slots":[
+            {"slot":1,"team":"renault_26"},{"slot":2,"team":"sauber_26"},
+            {"slot":3,"team":"forceindia_26"},{"slot":5,"team":"mclaren_26"},
+            {"slot":6,"team":"gm_cadillac_26"},{"slot":7,"team":"mercedes_26"},
+            {"slot":8,"team":"williams_26"},{"slot":8,"team":"tororosso_26"},
+            {"slot":9,"team":"redbull_26"},{"slot":10,"team":"redbull_26"}
+        ],"seasons":{
+        "2017":{"teams":[
+            {"slot":1,"kind":"real","name":"Renaught","code":"REN","team_ref":"fixture.season-2017/lotus"},
+            {"slot":2,"kind":"real","name":"Saubergine","code":"SAU","team_ref":"fixture.season-2017/sauber"},
+            {"slot":3,"kind":"real","name":"Force Idea","code":"FIN","team_ref":"fixture.season-2017/force"},
+            {"slot":4,"kind":"real","name":"Unknown Slot","code":"UNK"},
+            {"slot":5,"kind":"real","name":"Duplicate One","code":"DUP"},
+            {"slot":5,"kind":"real","name":"Duplicate Two","code":"DUP"},
+            {"slot":6,"kind":"filler","name":"Cadillac","code":"CAD"},
+            {"slot":7,"kind":"real","name":"Mercedes","code":"MER","stock_team":"mercedes_26"},
+            {"slot":8,"kind":"real","name":"Ambiguous Slot","code":"AMB"},
+            {"slot":9,"kind":"real","name":"Ambiguous Team","code":"AMB"},
+            {"slot":"3","kind":"real","name":"Malformed Slot","code":"BAD"}
+        ]},
+        "2018":{"teams":[{"slot":3,"kind":"real","name":"Racing Point Force Idea","code":"RPF"}]}
+    }})");
+    auto brand_is = [](const auto &map, const char *id, const char *name, const char *code, uint32_t colour) {
+        const auto it = map.find(id);
+        return it != map.end() && it->second.name == name && it->second.code == code && it->second.colour == colour;
+    };
+    const auto seventeen = historical_brands(2017);
+    check(brand_is(seventeen, "renault_26", "Renaught", "REN", 0x808080) &&
+              brand_is(seventeen, "sauber_26", "Saubergine", "SAU", 0x808080),
+          "historical references fall back to their own catalogue names and neutral colour without a registry");
+    check(brand_is(seventeen, "forceindia_26", "Force Idea", "FIN", 0x808080),
+          "a numeric string cannot duplicate or replace a valid historical slot");
+    const auto stock_colour = std::as_const(g_baseline)["teams"]["mercedes_26"]["colour"].as_int(-1);
+    check(stock_colour >= 0 && brand_is(seventeen, "mercedes_26", "Mercedes", "MER", static_cast<uint32_t>(stock_colour)),
+          "a catalogue stock reference can use the referenced stock car's colour");
+    check(seventeen.size() == 4 && !seventeen.count("mclaren_26") && !seventeen.count("gm_cadillac_26"),
+          "unknown, duplicate and filler slots supply no branding");
+    check(!seventeen.count("williams_26") && !seventeen.count("tororosso_26") && !seventeen.count("redbull_26"),
+          "duplicate top-level slot IDs and teams assigned to multiple top-level slots are ambiguous");
+    check(brand_is(historical_brands(2018), "forceindia_26", "Racing Point Force Idea", "RPF", 0x808080) &&
+              historical_brands(2040).empty(),
+          "same-slot renames fall back within their own year and an absent era has no matching identity");
+    g_real = {};
+    g_real_slots.clear();
+}
+
+static void check_installed_historical_brands()
+{
+    const auto &catalogue = std::as_const(g_real);
+    const auto *years = catalogue["years"].if_array();
+    check(years && !years->empty(), "the installed branding catalogue declares its years");
+    if (!years)
+        return;
+    std::set<int> seen;
+    size_t real_rows = 0;
+    for (const auto &entry : *years) {
+        const auto year = static_cast<int>(entry.as_int());
+        const auto *teams = catalogue["seasons"][std::to_string(year)]["teams"].if_array();
+        bool valid = entry.is_int() && seen.insert(year).second && teams && !teams->empty();
+        if (valid) {
+            size_t count = 0;
+            const auto brands = historical_brands(year);
+            for (const auto &row : *teams) {
+                if (row["kind"].as_string() != "real")
+                    continue;
+                ++count;
+                const auto slot = g_real_slots.find(static_cast<int>(row["slot"].as_int()));
+                const auto brand = slot == g_real_slots.end() ? brands.end() : brands.find(slot->second);
+                valid = valid && brand != brands.end() && !brand->second.name.empty() && !brand->second.code.empty() &&
+                        !brand->second.name.starts_with("lng_") && !brand->second.code.starts_with("lng_");
+            }
+            valid = valid && count > 0 && count == brands.size();
+            real_rows += count;
+        }
+        check(valid, ("installed year " + std::to_string(year) + " supplies one visible name and code per real team").c_str());
+    }
+    std::printf("  %zu installed years and %zu real team rows checked\n", seen.size(), real_rows);
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 2) {
-        std::printf("history_test <baseline.json>\n");
+        std::printf("history_test <baseline.json> [pc4]\n");
         return 2;
     }
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -53,9 +137,20 @@ int main(int argc, char **argv)
     g_baseline["careers"]["f1_career_sw_progressive"] = std::move(stock);
     g_baseline_ok = true;
     g_real_career = true;
+    const bool branding_only = argc > 2 && std::string_view(argv[2]) == "pc4";
+    check_historical_brands();
     if (!load_real_data()) {
-        std::printf("Progressive Career on the Swofty Seasons isn't installed: history checks skipped\n");
-        return 0;
+        if (branding_only) {
+            std::printf("PC4 installed-catalogue branding check requires Progressive's years.json\n");
+            return 1;
+        }
+        std::printf("Progressive Career on the Swofty Seasons isn't installed: installed-catalogue history checks skipped\n");
+        return failures ? 1 : 0;
+    }
+    check_installed_historical_brands();
+    if (branding_only) {
+        std::printf(failures ? "%d PC4 history check(s) failed\n" : "all PC4 history checks passed\n", failures);
+        return failures ? 1 : 0;
     }
     if (!ss::init(g_state, g_baseline, kRealGroup, 7, nullptr)) {
         std::printf("init failed\n");

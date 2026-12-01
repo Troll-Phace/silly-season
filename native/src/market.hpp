@@ -6,6 +6,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -549,8 +550,9 @@ std::string dump_save(const Value &v);
 std::string report_rumours(const State &st, const Settings &s);
 std::string report_deals(const State &st, const Settings &s);
 std::string report_contracts(const State &st, const Settings &s);
-std::string report_grid(const State &st, const Settings &s);
-std::string report_history(const State &st, const Settings &s);
+using ReportTeamName = std::function<std::string(const Team &, int year)>;
+std::string report_grid(const State &st, const Settings &s, const ReportTeamName &name = {});
+std::string report_history(const State &st, const Settings &s, const ReportTeamName &name = {});
 std::string report_driver_market(const State &st, const Settings &s);
 
 std::string report_news(const State &st, const Settings &s);

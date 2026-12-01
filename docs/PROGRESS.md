@@ -1,6 +1,18 @@
 # Active batch: Progressive Career compatibility
 
-PC3 is complete on fork main. On November 30, 2026, [PR #10](https://github.com/Troll-Phace/silly-season/pull/10) merged at `a972201`. Its Git tree matches tested feature commit `3f6ee55`. PC4 historical team naming is the next planned engineering work. Live recovery remains a PC6 acceptance check.
+PC3 is complete on fork main. On November 30, 2026, [PR #10](https://github.com/Troll-Phace/silly-season/pull/10) merged at `a972201`. Its Git tree matches tested feature commit `3f6ee55`. PC4 is ready for fork PR review. Live recovery and display checks remain in PC6.
+
+## PC4 historical team identity
+
+The installed 2017 Progressive catalogue points the Renault slot to the season pack's `sw17_lotus` team. The season pack supplies Renaught, and the enabled Real Liveries layer changes the record's title to the key that resolves to Renault. The market generated uppercase team names for headlines and mixed-case names for bodies. The original overlay replacement matched only the mixed-case name.
+
+PC4 resolves display identity from the effective team registry and locale, keyed by catalogue year and stable slot. It projects the resolved name, code and color into each view. Current cards use the active season, Grid and its report use the forecast year, and older news and moves keep their recorded year. Stored market data continues to carry its original team IDs and story text.
+
+**Verification on December 1, 2026.** The focused `plugin_test.exe data/baseline.json swofty.json pc4` run passed 25 assertions, including pack-only and Real Liveries names, a later-era slot round trip, archived news and banner badges, both save copies and the 2026–2027 handoff. `history_test.exe data/baseline.json pc4` passed six synthetic metadata assertions and checked the catalogue fallback for all 180 real team rows across the installed Progressive 0.9.0 catalogue's 17 years.
+
+The native painter generated and checked 28 PC4 SVG previews in English and Spanish at 720p and 1080p. Visual review confirmed Force India and Sauber in 2017, Racing Point Force India in the 2018 projection, matching Renault text and badges across the news views, and the ordinary Audi card after handoff. `native\build.bat quick` and `native\build.bat test` passed the native build and synthetic suites with a process-local empty addon directory. The configured validator, all 13 framework tests and `git diff --check` passed. The project has no separate linter.
+
+The broader history and lineup checks against the installed Progressive 0.9.0 catalogue failed on both the PC3 baseline and PC4. The compatibility backlog records the driver metadata and lineup verification findings. Live PC4 testing belongs to PC6. [Progressive 0.9.0 findings](ISSUES.md#progressive-090-compatibility)
 
 ## PC3 legacy market recovery
 
@@ -25,7 +37,7 @@ The original ledger at `9d987cc` started with an existing 2017 career whose mark
 | PC1 · Reproduce | Reproduced early initialization. The provider reports the year. Inspection of Progressive 0.8.12 found no exposed grid-ready verdict. | Research checkpoint complete. PC2 independently verifies the lineup. |
 | PC2 · Prevent recurrence | PC2.9 verifies year, career, player, roster and weekend. Simulated weekend handovers, temporary slots and custom drivers have regression coverage. | Fresh 2017 reached six classified GPs in game. Wider live coverage continues under PC6. |
 | PC3 · Recover existing data | Verified recovery on synthetic 2017-as-2026 and wrong-mode saves, including two reloads, sprint points and the next GP. | A separately authorized live trial belongs to PC6. |
-| PC4 · Historical overlay | Historical year and branding, current and projected grids, and round display shipped. The 2017 Sauber return and 2018 forecast were confirmed in game. | Real Liveries name precedence, additional eras and post-history branding. |
+| PC4 · Historical overlay | Real Liveries name precedence, era-specific projections and archives, and ordinary branding after handoff verified for fork PR review. The earlier 2017 Sauber return and 2018 forecast were confirmed in game. | Live verification of the PC4 build under PC6. |
 | PC5 · Progression | Synthetic tests cover historical rollover, the 2025–26 handoff, the installed catalogue and the existing sprint/F2 behavior. | Live season transition, final handoff and reload remain open. |
 | PC6 · Delivery and acceptance | PC3.1 was built, tested, packaged locally and merged. PC2.9 reached six classified GPs in game. | Live legacy recovery on PC3.1 awaits a separately authorized trial. More live evidence is needed for other years and an addon-initiated signing surviving reload. |
 

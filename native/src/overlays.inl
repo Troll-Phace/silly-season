@@ -175,7 +175,7 @@ void draw_banner(ov::Paint *p)
     if (!banner_on) {
         if (g_ov.banners.empty())
             return;
-        banner = std::move(g_ov.banners.front());
+        paint_state::banner = std::move(g_ov.banners.front());
         g_ov.banners.pop_front();
         banner_on = true;
         banner_at = now;
@@ -189,6 +189,7 @@ void draw_banner(ov::Paint *p)
         return;
     }
     bool es = g_ov.es;
+    const auto &banner = paint_state::banner.story;
     float out = t > in_s + hold_s ? ui::ease_out((t - in_s - hold_s) / out_s) : 0;
     ov::Rect safe = ov::safe_area(p);
     float k = ov::ui_scale(p);
@@ -197,7 +198,11 @@ void draw_banner(ov::Paint *p)
     ui::Tag kind = ui::news_tag(banner.kind);
     uint32_t accent = press ? ui::kAmber : kind.col;
     bool hard = !press && (banner.kind == "official" || banner.kind == "retirement" || banner.kind == "sacking" || banner.kind == "collapse");
-    const UiTeam *team = ovl::team_by_id(!banner.to.empty() ? banner.to : banner.from);
+    const auto &brand = paint_state::banner.brand;
+    const UiTeam *team = brand ? nullptr : ovl::team_by_id(!banner.to.empty() ? banner.to : banner.from);
+    const bool has_team = brand || team;
+    const uint32_t team_col = brand ? brand->colour : team ? team->col : 0;
+    const std::string_view team_code = brand ? brand->code : team ? std::string_view(team->code) : std::string_view{};
     const UiDriverCard *who = banner.driver.empty() ? nullptr : g_ov.card(banner.driver);
     std::string text = banner.body;
     if (press)
@@ -236,10 +241,11 @@ void draw_banner(ov::Paint *p)
         {
             ov::ClipScope clip(p, bx, by, w, bhh);
             // the team's livery along the right of the story, its code as a watermark
-            if (team) {
-                ui::livery(p, bx + w * 0.62f, by, w * 0.38f, bhh, team->col, k, 0.55f, 0);
+            if (has_team) {
+                ui::livery(p, bx + w * 0.62f, by, w * 0.38f, bhh, team_col, k, 0.55f, 0);
                 ov::gradient(p, bx + w * 0.62f, by, w * 0.2f, bhh, 0x15161FF4, 0x15161F00, true);
-                ov::text(p, bx + w - 18 * k, by + bhh / 2 + 6 * k, ui::ts(84 * k, 0xFFFFFF16, ov::align::right | ov::align::middle, 3 * k), team->code);
+                ov::text(p, bx + w - 18 * k, by + bhh / 2 + 6 * k,
+                         ui::ts(84 * k, 0xFFFFFF16, ov::align::right | ov::align::middle, 3 * k), team_code);
             }
             ov::gradient(p, bx + logo_w, by, w * 0.6f, bhh, ui::alpha(accent, 0.14f), ui::alpha(accent, 0), true);
             ui::hatch(p, bx + w * 0.55f, by, w * 0.45f, bhh, k, 0xFFFFFF05, 10 * k);
@@ -260,21 +266,21 @@ void draw_banner(ov::Paint *p)
         ov::gradient(p, bx, y, logo_w, h, 0x1C1D27FF, 0x0B0C10FF, false, 0);
         ui::hatch(p, bx, y, logo_w, h, k, 0xFFFFFF08, 8 * k);
         if (who) {
-            uint32_t col = team ? ui::rgb(team->col) : ui::kRed;
+            uint32_t col = has_team ? ui::rgb(team_col) : ui::kRed;
             float cx = bx + logo_w / 2, cy = y + h / 2 + 8 * k, r = 32 * k;
             ui::glow(p, cx, cy, r * 2.4f, ui::alpha(col, 0.45f));
             ov::circle(p, cx, cy, r, col);
             ov::circle_outline(p, cx, cy, r + 4 * k, 1.5f * k, ui::alpha(0xFFFFFFFF, 0.35f));
             float sweep = std::fmod(ui::clock_s() * 1.4f, 6.2832f);
             ov::arc(p, cx, cy, r + 4 * k, sweep, sweep + 1.1f, 2 * k, 0xFFFFFFC0);
-            ov::text(p, cx, cy, ui::ts(24 * k, team ? ui::ink_on(team->col) : 0xFFFFFFFF, ov::align::center | ov::align::middle, 1 * k),
+            ov::text(p, cx, cy, ui::ts(24 * k, has_team ? ui::ink_on(team_col) : 0xFFFFFFFF, ov::align::center | ov::align::middle, 1 * k),
                      ovl::initials(who->name));
             ui::logo(p, bx + 12 * k, y + 12 * k, 20 * k, k);
         } else {
             ui::glow(p, bx + logo_w / 2, y + h / 2, logo_w * 0.6f, 0xE1060050);
             ui::logo(p, bx + logo_w / 2 - 34 * k, y + h / 2 - 24 * k, 48 * k, k);
         }
-        ov::rect(p, bx + logo_w - 3 * k, y, 3 * k, h, team ? ui::rgb(team->col) : ui::kRed);
+        ov::rect(p, bx + logo_w - 3 * k, y, 3 * k, h, has_team ? ui::rgb(team_col) : ui::kRed);
     }
     // the label: BREAKING NEWS (or PRESS, DEADLINE DAY), with the story's icon and a shine running over it
     bool deadline = !press && (banner.kind == "deadline" || (g_ov.deadline > 0 && !g_ov.finalised && banner.kind == "official"));
@@ -312,8 +318,8 @@ void draw_banner(ov::Paint *p)
         ov::text(p, sx + 22 * k, y + tag_h / 2 + 3 * k, bs, brand);
         ui::para(p, sx + 22 * k + bw + 9 * k, y + tag_h / 2 - 3 * k, 5 * k, 10 * k, 3 * k, accent);
         ov::text(p, sx + 22 * k + bw + 22 * k, y + tag_h / 2 + 3 * k, ks, kind_text);
-        if (team)
-            ui::team_chip(p, sx + kw + 24 * k, y + 10 * k, team->code, team->col, k, 26);
+        if (has_team)
+            ui::team_chip(p, sx + kw + 24 * k, y + 10 * k, team_code, team_col, k, 26);
     }
     ov::pop_transform(p);
 }

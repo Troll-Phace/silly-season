@@ -426,6 +426,161 @@ void save(const std::filesystem::path &file)
     std::ofstream(file, std::ios::binary) << out;
 }
 
+namespace pc4 {
+
+constexpr char career_id[] = "preview-pc4";
+constexpr char force_india[] = "forceindia_26", renault[] = "renault_26", sauber[] = "sauber_26";
+std::map<std::string, std::string> identities;
+int entity;
+int32_t season_index = 0;
+
+int copy(std::string_view value, char *out, size_t cap, size_t *len)
+{
+    *len = value.size();
+    if (!out || cap <= *len)
+        return SWOFTY_TOO_SMALL;
+    std::memcpy(out, value.data(), *len);
+    out[*len] = '\0';
+    return SWOFTY_ASSET_OK;
+}
+
+void attach_sdk(SwoftyApi &api)
+{
+    const auto available = [] { return 1; };
+    static SwoftyCareer career_table{};
+    career_table.entity = []() -> void * { return &entity; };
+    api.career = &career_table;
+    static SwoftyCareerSaves saves{};
+    saves.version = SWOFTY_CAREER_SAVES_VERSION;
+    saves.available = available;
+    saves.current = [](char *out, size_t cap, size_t *len) { return copy(career_id, out, cap, len); };
+    career::detail::set_saves_table(&saves);
+    static SwoftyCareerOps ops{};
+    ops.version = SWOFTY_CAREER_OPS_VERSION;
+    ops.available = available;
+    ops.current_round = [](int32_t *season, int32_t *round, int32_t *rounds) {
+        *season = season_index;
+        *round = 3;
+        *rounds = 24;
+        return int(SWOFTY_ASSET_OK);
+    };
+    career::detail::set_ops_table(&ops);
+    static SwoftyRegistry registry{};
+    registry.available = available;
+    registry.get = [](const char *type, const char *id, char *out, size_t cap, size_t *len) {
+        const auto record = identities.find(id);
+        return std::string_view(type) == "team.identity@1" && record != identities.end()
+                   ? copy(record->second, out, cap, len) : int(SWOFTY_ASSET_UNAVAILABLE);
+    };
+    api.registry = &registry;
+    static SwoftyLang locale{};
+    locale.text = [](const char *key, char *out, size_t cap, size_t *len) {
+        return std::string_view(key) == "lng_preview_pc4_renault" ? copy("Renault", out, cap, len)
+                                                                  : int(SWOFTY_ASSET_UNAVAILABLE);
+    };
+    api.lang = &locale;
+    lang::detail::set_version(2);
+}
+
+void set_team(int year, int slot, const char *id, const char *label, const Text &title, const char *code, const char *colour)
+{
+    g_real_slots[slot] = id;
+    const std::string era = std::to_string(year);
+    const std::string ref = "fixture.pc4-" + era + "/" + id;
+    auto &rows = g_real["seasons"][era]["teams"];
+    if (!rows.is_array())
+        rows = json::Array{};
+    rows.if_array()->push_back(json::Object{{"slot", slot}, {"kind", "real"}, {"name", label}, {"code", code},
+                                          {"team_ref", ref}});
+    teams::Identity record;
+    record.names.title = title;
+    record.names.code = code;
+    record.colours.menu = Colour(colour);
+    identities[ref] = swofty::to_json(record);
+}
+
+void bind_year(int year)
+{
+    progressive = {};
+    progressive.owner = career_id;
+    progressive.entity = reinterpret_cast<uintptr_t>(&entity);
+    progressive.year = year;
+    progressive.season = season_index;
+    progressive.verified_round = 3;
+    progressive.rounds = 24;
+    progressive_display = {};
+    progressive_display.owner = progressive.owner;
+    progressive_display.year = year;
+    progressive_display.season = season_index;
+    progressive_display.entity = progressive.entity;
+    g_state.career = career_id;
+    g_state.season_index = season_index;
+    g_state.round = 3;
+    g_state.rounds = 24;
+}
+
+void historical_market(SwoftyApi &api, const ss::Settings &settings)
+{
+    attach_sdk(api);
+    g_real = json::Object{};
+    g_real["slots"] = json::Array{json::Object{{"slot", 5}, {"team", force_india}},
+                                  json::Object{{"slot", 6}, {"team", renault}},
+                                  json::Object{{"slot", 9}, {"team", sauber}}};
+    g_real_slots.clear();
+    g_real_first = 2017;
+    g_real_last = 2026;
+    set_team(2017, 5, force_india, "Force Idea", Text::literal("Force India"), "FOR", "#F596C8");
+    set_team(2017, 6, renault, "Renaught", Text::key("lng_preview_pc4_renault"), "REN", "#F6C900");
+    set_team(2017, 9, sauber, "Saubergine", Text::literal("Sauber"), "SAU", "#0066B3");
+    set_team(2018, 5, force_india, "Racing Point Force Idea", Text::literal("Racing Point Force India"), "RPF", "#F5AACC");
+    set_team(2018, 6, renault, "Renaught", Text::literal("Renault"), "REN", "#F6C900");
+    set_team(2018, 9, sauber, "Saubergine", Text::literal("Sauber"), "SAU", "#9B182E");
+    set_team(2026, 9, sauber, "Audi", Text::literal("Final Year Audi"), "FIN", "#9B182E");
+    g_state = {};
+    g_state.year = 2017;
+    g_state.real = true;
+    g_state.historical_lineup_round = 3;
+    bind_year(2017);
+
+    auto pair = [](const char *id, const char *name, const char *a, const char *b) {
+        ss::Team team;
+        team.id = id;
+        team.name = name;
+        team.seats = {a, b};
+        for (int i = 0; i < 2; ++i) {
+            ss::Driver driver;
+            driver.id = driver.name = team.seats[static_cast<size_t>(i)];
+            driver.team = id;
+            driver.seat = i;
+            driver.kind = "f1";
+            driver.born = 1989;
+            g_state.drivers.emplace(driver.id, std::move(driver));
+        }
+        g_state.real_next[id] = team.seats;
+        g_state.teams.push_back(std::move(team));
+    };
+    pair(force_india, "Force Idea", "Sergio Pérez", "Esteban Ocon");
+    pair(renault, "Renaught", "Nico Hülkenberg", "Jolyon Palmer");
+    pair(sauber, "Saubergine", "Marcus Ericsson", "Pascal Wehrlein");
+    ss::Driver leclerc;
+    leclerc.id = leclerc.name = "Charles Leclerc";
+    leclerc.kind = "f1";
+    leclerc.born = 1997;
+    g_state.drivers.emplace(leclerc.id, std::move(leclerc));
+    g_state.real_next[sauber][1] = "Charles Leclerc";
+
+    ss::report_meeting(g_state, renault);
+    auto &meeting = g_state.news.back();
+    // Use the real meeting copy and route it through the banner for this host preview.
+    meeting.kind = "staff";
+    meeting.official = true;
+    meeting.to = renault;
+    ss::localize(g_state, settings.lang != "en");
+    update_overlay(settings);
+}
+
+} // namespace pc4
+
 } // namespace preview
 
 static void race(ss::State &st, uint64_t &seed)
@@ -784,7 +939,7 @@ int main(int argc, char **argv)
     n.body = lang == "en" ? "Carlos Sainz joins Ferrari from Williams on a deal until 2027. The team calls it \"the missing piece\"."
                           : "Carlos Sainz ficha por Ferrari desde Williams con contrato hasta 2027. El equipo lo llama \"la pieza que faltaba\".";
     g_ov.banners.clear(); // this story first: a driver and a team, the banner's full look
-    g_ov.banners.push_back(n);
+    g_ov.banners.push_back({n, DisplayBrand{"Ferrari", "FER", 0xE8002D}});
     banner_on = false;
     draw_banner(reinterpret_cast<ov::Paint *>(1));
     banner_at = Clock::now() - std::chrono::milliseconds(2500);
@@ -930,6 +1085,98 @@ int main(int argc, char **argv)
         std::fprintf(stderr, "historical Grid or Standings preview did not render the expected headings and driver results\n");
         return 1;
     }
+
+    // Build the branding snapshots through the real overlay data path before painting each view.
+    preview::pc4::historical_market(api, s);
+    if (g_ov.waiting_year || g_ov.news.size() != 1 || g_ov.banners.size() != 1) {
+        std::fprintf(stderr, "PC4 preview did not publish the verified historical market and its story\n");
+        return 1;
+    }
+    const auto breaking = g_ov.banners.front();
+    const std::string heading = g_ov.es ? "REUNIÓN SECRETA CON RENAULT" : "SECRET MEETING WITH RENAULT?";
+    auto visible = [](std::string_view expected) { return preview::out.find(expected) != std::string::npos; };
+    bool branding_matches = true;
+    auto expect_svg = [&](std::string_view view, bool ok) {
+        if (!ok)
+            std::fprintf(stderr, "PC4 %.*s preview did not render the expected names, codes or colours\n",
+                         static_cast<int>(view.size()), view.data());
+        branding_matches &= ok;
+    };
+    auto shot = [&](const std::string &file, float w, float h, auto paint) {
+        preview::W = w;
+        preview::H = h;
+        preview::begin();
+        auto *p = reinterpret_cast<ov::Paint *>(1);
+        paint(p, ov::ui_scale(p));
+        preview::save(dir / file);
+        preview::W = 1920;
+        preview::H = 1080;
+    };
+    for (int height : {720, 1080}) {
+        const float w = height == 720 ? 1280.0f : 1920.0f, h = static_cast<float>(height);
+        const std::string prefix = "pc4_" + std::to_string(height) + "_";
+        hub_shot(P_PADDOCK, w, h, 1.0f, (prefix + "paddock.svg").c_str());
+        expect_svg("Paddock", visible(heading) && !visible("RENAUGHT") && !visible("Renaught"));
+        shot(prefix + "ticker.svg", w, h, [&](ov::Paint *p, float k) {
+            draw_ticker(p, g_ov, 24 * k, 24 * k, w - 48 * k, 32 * k, k);
+        });
+        expect_svg("ticker", visible(heading) && visible("Renault") && !visible("RENAUGHT") && !visible("Renaught"));
+        hub_shot(P_GRID, w, h, 1.0f, (prefix + "grid.svg").c_str());
+        expect_svg("grid", visible("Force India") && visible("Sauber") && visible(">FOR</text>") &&
+                               visible(">SAU</text>") && visible("#F596C8") && visible("#0066B3") &&
+                               visible("Racing Point Force India") && visible(">RPF</text>"));
+        const auto *renault = g_ov.team_card(preview::pc4::renault);
+        if (!renault)
+            return 1;
+        shot(prefix + "team.svg", w, h, [&](ov::Paint *p, float k) {
+            draw_team_card(p, in, k, w, h, *renault, g_ov.es, 2.0f);
+        });
+        expect_svg("team card", visible(">Renault</text>") && visible(">REN</text>") && visible("#F6C900"));
+        shot(prefix + "banner.svg", w, h, [&](ov::Paint *p, float) {
+            g_ov.banners = {breaking};
+            banner_on = false;
+            draw_banner(p);
+            banner_at = Clock::now() - std::chrono::milliseconds(2500);
+            preview::begin();
+            draw_banner(p);
+        });
+        const std::string_view badge = ">REN</text>";
+        const size_t watermark = preview::out.find(badge);
+        const bool has_chip = watermark != std::string::npos &&
+                              preview::out.find(badge, watermark + badge.size()) != std::string::npos;
+        expect_svg("banner", visible(heading) && visible("Renault") && has_chip &&
+                                 !visible("RENAUGHT") && !visible("Renaught"));
+    }
+
+    // The owner can still report the catalogue's final year once the verified ordinary market advances.
+    g_state = {};
+    if (!ss::init(g_state, baseline, "f1_career_2026", 20261106, nullptr))
+        return 1;
+    preview::pc4::season_index = 1;
+    preview::pc4::bind_year(2026);
+    g_state.year = 2027;
+    g_state.verified_handoff_year = 2026;
+    update_overlay(s, false);
+    const auto *modern = g_ov.team_card(preview::pc4::sauber);
+    const auto *saved = g_state.team(preview::pc4::sauber);
+    if (g_ov.waiting_year || g_ov.display_year != 2027 || !modern || !saved ||
+        modern->name != saved->name || modern->code != saved->code || modern->col != saved->colour) {
+        std::fprintf(stderr, "PC4 preview did not restore ordinary team identity after the historical handoff\n");
+        return 1;
+    }
+    for (int height : {720, 1080}) {
+        const float w = height == 720 ? 1280.0f : 1920.0f, h = static_cast<float>(height);
+        const std::string prefix = "pc4_" + std::to_string(height) + "_";
+        hub_shot(P_GRID, w, h, 1.0f, (prefix + "ordinary_grid.svg").c_str());
+        expect_svg("ordinary grid", visible("2027") && !visible("Final Year Audi"));
+        shot(prefix + "ordinary_team.svg", w, h, [&](ov::Paint *p, float k) {
+            draw_team_card(p, in, k, w, h, *modern, g_ov.es, 2.0f);
+        });
+        expect_svg("ordinary team card", visible(">" + saved->name + "</text>") && visible(">" + saved->code + "</text>") &&
+                                            !visible("Final Year Audi"));
+    }
+    if (!branding_matches)
+        return 1;
 
     std::printf("wrote %d hub pages and the banner to %s\n", kPageCount, dir.string().c_str());
     return 0;
