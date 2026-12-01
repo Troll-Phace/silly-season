@@ -1,3 +1,9 @@
+# Fork build 1.1.52+standings.2.f2.1.branding.1.pc5.2
+
+- Use the new season's calendar as soon as Team HQ opens after rollover, including the first ordinary season after Progressive hands off.
+- Resume a held market when the current career calendar confirms a corrected season report after an unverified skipped index.
+- Keep races pending when the launcher's standings belong to a different season. Count them when current-season standings arrive.
+
 # Fork build 1.1.52+standings.2.f2.1.branding.1.pc5.1
 
 - Support the runtime-assigned team slots used by Progressive 0.9.0. Empty catalogue slots can stay dormant. Active teams need a unique SDK team ID and a matching lineup before the market opens.

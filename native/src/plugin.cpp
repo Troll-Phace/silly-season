@@ -3537,13 +3537,17 @@ bool reconcile_progressive_owner(const ProgressiveReport &report)
 // The owner can report its year after the first HQ event. All callbacks share the same observed binding.
 void apply_progressive_report(const ProgressiveReport &report)
 {
-    if (!report.entity || report.season < 0 || report.year < 0 ||
-        (report.year > 0 && report.year < g_real_first) || report.owner != career::saves::current() ||
+    if (!report.entity || report.season < 0 || report.year < 0 || report.owner != career::saves::current() ||
         report.entity != reinterpret_cast<uintptr_t>(career::entity()) || !reconcile_progressive_owner(report))
         return;
     progressive.deferred_report.reset();
-    if (report.season < progressive.season)
-        return;
+    if (report.season < progressive.season) {
+        // An unverified report can skip ahead. Accept a correction only when the
+        // current calendar agrees and it does not go behind the saved market.
+        const auto pos = career::current_round();
+        if (!pos || pos->season_index != report.season || report.season < g_state.season_index)
+            return;
+    }
     if (report.season != progressive.season || (report.year && report.year != progressive.year)) {
         progressive.season = report.season;
         progressive.year = report.year;
@@ -5679,7 +5683,19 @@ void on_hub()
         g_grid_read_now = g_grid_valid_now = false;
         std::string reason;
         const auto recovery = recover_progressive_market(pos, reason);
-        if (recovery == ProgressiveRecovery::held || !verify_progressive_hq(pos, verified, &reason)) {
+        bool ready = recovery != ProgressiveRecovery::held && verify_progressive_hq(pos, verified, &reason);
+        if (ready) {
+            if (!verified.results)
+                verified.results = read_raw_season_results();
+            if (!market_active()) {
+                reason = "the active career changed while reading the standings";
+                ready = false;
+            } else if (verified.results->awards && verified.results->awards->season_index != pos->season_index) {
+                reason = "the standings belong to season index " + std::to_string(verified.results->awards->season_index);
+                ready = false;
+            }
+        }
+        if (!ready) {
             progressive.verified_round = 0;
             char detail[256];
             std::snprintf(detail, sizeof detail, "%s (year %d, season index %d, weekend %d of %d, %zu checked seats)",
@@ -5765,9 +5781,7 @@ void on_hub()
     // game_ratings.inl, and it no longer writes to the log of a released build
     take_game_ratings(); // before the market moves: it decides on what the game shows
     tm.mark("ratings");
-    // 1.1.3 (15 Nov): where the game is, first. The first visit of a new season closes the year before with its own
-    // races and only then reads the standings, which are the new year's: before, a new year's rounds also went into
-    // the year that was closing and were read again after it, and a career's totals counted them twice.
+    // Close the outgoing season before applying the new standings. Their races belong to the new year's totals.
     bool turning = pos && g_state.season_index >= 0 && pos->season_index > g_state.season_index;
     if (!turning)
         read_season_results(std::move(verified.results)); // reuse the race classification checked for the lineup handoff
@@ -5841,6 +5855,7 @@ void on_hub()
             bool real_season = g_state.real; // the season that ends was a real one: Progressive sets the new grid
             auto changes = ss::start_new_season(g_state, s, &ratings);
             g_state.season_index = pos->season_index;
+            g_state.rounds = pos->rounds;
             log("[silly-season] season %d: %zu seat(s) change", g_state.year, changes.size());
             if (g_real_career && g_real_ok && g_state.year <= g_real_last) {
                 start_real_season(progressive.year, pos->rounds);
@@ -5858,7 +5873,7 @@ void on_hub()
             if (!ratings.empty())
                 log("[silly-season] season %d: %zu rating update(s) queued, 4 a frame", g_state.year, ratings.size());
             g_season_ended = g_moves_finalised = false;
-            read_season_results(); // the new year's standings, read once, for the new year only
+            read_season_results(std::move(verified.results));
         }
         take_track_events(s, pos->season_index);
         tm.mark("track");

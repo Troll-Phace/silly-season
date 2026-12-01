@@ -4,7 +4,7 @@
 // here: that the market's grid follows the game's, that a game save skipped for "nothing changed" never loses a
 // change, that the provisional list is read once, what counts on track, and how long each handler takes.
 //
-//   plugin_test.exe <data/baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle | pc2-grid | pc3 | pc4]
+//   plugin_test.exe <data/baseline.json> <swofty.json> [verbose | bench | pc1 | pc1-oracle | pc2-grid | pc3 | pc4 | pc5]
 //
 // verbose prints the addon's log as it goes (otherwise only a failed scenario's); bench times the handlers.
 #define SILLY_SEASON_PREVIEW 1
@@ -2670,6 +2670,7 @@ void press_key(::fake::Game &g, const json::Value &baseline)
 #include "progressive_catalogue_matrix.hpp"
 #include "progressive_live_roster.hpp"
 #include "progressive_pc5.hpp"
+#include "progressive_pc5_progression.hpp"
 
 void progressive_completed_weekend_reload(::fake::Game &g, const json::Value &baseline)
 {
@@ -3572,6 +3573,8 @@ int main(int argc, char **argv)
     }
     if (mode == "pc5") {
         progressive_slot_update(g, baseline);
+        progressive_multi_year(g, baseline);
+        progressive_custom_player_grid(g, baseline);
         std::printf("\n%s\n", failures ? "PC5 compatibility checks failed" : "all PC5 compatibility checks passed");
         return failures ? 1 : 0;
     }
@@ -3648,6 +3651,7 @@ int main(int argc, char **argv)
     progressive_legacy_recovery(g, baseline);
     progressive_branding(g, baseline);
     progressive_slot_update(g, baseline);
+    progressive_multi_year(g, baseline);
 
     std::printf("\n%s\n", failures ? "plugin_test: FAILURES" : "all plugin checks passed");
     return failures ? 1 : 0;
