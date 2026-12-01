@@ -550,52 +550,69 @@ bool save_state(const char *why, bool only_if_changed = false, bool verified_at_
 // career at all is taken as it always was.
 enum class RestoreMarket { absent, loaded, retry, conflict };
 
-RestoreMarket read_market_copies(const std::string &career, ss::State &destination, bool strict)
-{
-    struct Copy {
-        ss::State st;
-        json::Value payload;
-        bool ok = false;
-        const char *from = "";
-    } data, store;
+struct MarketCopy {
+    ss::State st;
+    json::Value payload;
+    std::string text;
+    uint32_t version = 0;
+    bool ok = false;
+    const char *from = "";
+};
+
+struct MarketCopies {
+    MarketCopy data, store;
     bool unreadable = false;
     bool invalid = false;
-    auto take = [&](Copy &c, json::Value v, const char *from) {
-        if (strict && (v["career"].as_string() != career || v["group"].as_string() != kRealGroup ||
-                       !v["year"].is_int() || !v["real"].is_bool() || !v["season_index"].is_int())) {
-            invalid = true;
+};
+
+MarketCopies read_market_snapshot(const std::string &career, bool strict)
+{
+    MarketCopies copies;
+    auto take = [&](MarketCopy &c, std::string text, uint32_t version, const char *from) {
+        json::Value v = strict ? json::parse(text, json::ParseOptions::strict()) : json::parse(text);
+        const auto &raw = std::as_const(v);
+        if (strict && (raw["career"].as_string() != career || raw["group"].as_string() != kRealGroup ||
+                       !raw["year"].is_int() || !raw["real"].is_bool() || !raw["season_index"].is_int() ||
+                       (raw.contains("progressive_recovery_revision") &&
+                        (!raw["progressive_recovery_revision"].is_int() || !raw["revision"].is_int() ||
+                         raw["progressive_recovery_revision"].as_int() <= 0 ||
+                         raw["progressive_recovery_revision"].as_int() > raw["revision"].as_int())))) {
+            copies.invalid = true;
             return;
         }
         ss::State st;
         if (!ss::from_json(st, v)) {
-            invalid = true;
+            copies.invalid = true;
             return;
         }
         if (!st.career.empty() && st.career != career) {
             log("[silly-season] career %s: the copy in the %s is career %s's; it is left alone", career.c_str(), from,
                 st.career.c_str());
-            invalid = true;
+            copies.invalid = true;
             return;
         }
         c.st = std::move(st);
-        if (strict)
+        if (strict) {
             c.payload = std::move(v);
+            c.text = std::move(text);
+            c.version = version;
+        }
         c.ok = true;
         c.from = from;
     };
     if (const auto *saves = career::detail::live_saves(); saves && saves->data_get) {
         int result = SWOFTY_ASSET_INVALID;
         uint32_t version = 0;
-        const std::string text = career::detail::grow([&](char *buffer, size_t capacity, size_t *length) {
+        std::string text = career::detail::grow([&](char *buffer, size_t capacity, size_t *length) {
             result = saves->data_get(career.c_str(), kAddon, buffer, capacity, length, &version);
             return result;
         });
         if (result == SWOFTY_ASSET_OK)
-            take(data, json::parse(text), "career data");
+            take(copies.data, std::move(text), version, "career data");
         else if (result != SWOFTY_ASSET_INVALID)
-            unreadable = true;
+            copies.unreadable = true;
     } else {
-        unreadable = true;
+        copies.unreadable = true;
     }
 
     if (storage::available()) {
@@ -605,15 +622,29 @@ RestoreMarket read_market_copies(const std::string &career, ss::State &destinati
         if (present == storage::Result::ok) {
             std::string text;
             if (storage::read(path, text) == storage::Result::ok)
-                take(store, json::parse(text), "storage");
+                take(copies.store, std::move(text), 1, "storage");
             else
-                unreadable = true;
+                copies.unreadable = true;
         } else if (present != storage::Result::invalid) {
-            unreadable = true;
+            copies.unreadable = true;
         }
     } else {
-        unreadable = true;
+        copies.unreadable = true;
     }
+    return copies;
+}
+
+bool is_recovery_checkpoint(const MarketCopy &copy)
+{
+    return copy.ok && copy.st.progressive_recovery_revision && copy.st.progressive_recovery_revision == copy.st.revision;
+}
+
+#include "progressive_recovery_storage.inl"
+
+RestoreMarket read_market_copies(const std::string &career, ss::State &destination, bool strict)
+{
+    auto copies = read_market_snapshot(career, strict);
+    auto &[data, store, unreadable, invalid] = copies;
     if (strict && invalid)
         return RestoreMarket::conflict;
     if (strict && unreadable)
@@ -623,7 +654,9 @@ RestoreMarket read_market_copies(const std::string &career, ss::State &destinati
     if (strict && data.ok && store.ok && data.st.revision == store.st.revision && data.payload != store.payload)
         return RestoreMarket::conflict;
     // The career data wins a tie between equivalent copies.
-    Copy &pick = !store.ok ? data : !data.ok ? store : store.st.revision > data.st.revision ? store : data;
+    MarketCopy &pick = !store.ok ? data : !data.ok ? store : store.st.revision > data.st.revision ? store : data;
+    if (strict && is_recovery_checkpoint(pick) && (!data.ok || !store.ok || data.payload != store.payload))
+        return RestoreMarket::retry; // a partial recovery must finish at an independently verified HQ
     if (data.ok && store.ok && data.st.revision != store.st.revision)
         log("[silly-season] career %s: the career data holds revision %llu and the storage %llu; the newer (%s) is taken",
             career.c_str(), static_cast<unsigned long long>(data.st.revision), static_cast<unsigned long long>(store.st.revision),
@@ -1004,6 +1037,7 @@ struct ProgressiveReadiness {
     int verified_round = 0, rounds = 0;
     uintptr_t entity = 0;
     bool fresh = false, awaiting_loaded = false;
+    bool recovery_display_ready = false;
     std::optional<ProgressiveReport> deferred_report;
 };
 ProgressiveReadiness progressive;
@@ -3679,7 +3713,7 @@ std::vector<UiTeam> read_historical_grid(bool es, std::vector<UiTeam> grid)
     return grid;
 }
 
-void update_overlay(const ss::Settings &s) // flow thread, g_lock held
+void update_overlay(const ss::Settings &s, bool publish_breaking_news = true) // flow thread, g_lock held
 {
     const ss::State &st = g_state;
     OverlayData o;
@@ -4447,9 +4481,13 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
             }
             o.standings.push_back(std::move(row));
         }
+        const auto &order = st.championship.positions;
+        const bool ranked = !order.empty() && order.size() == st.championship.points.size() &&
+                            std::all_of(o.standings.begin(), o.standings.end(), [&](const UiStanding &row) {
+                                return order.count(row.id) != 0;
+                            });
         std::sort(o.standings.begin(), o.standings.end(), [&](const UiStanding &a, const UiStanding &b) {
-            const auto &order = st.championship.positions;
-            if (order.size() == st.championship.points.size() && !order.empty() && order.at(a.id) != order.at(b.id))
+            if (ranked && order.at(a.id) != order.at(b.id))
                 return order.at(a.id) < order.at(b.id);
             return a.points != b.points ? a.points > b.points : a.wins != b.wins ? a.wins > b.wins : a.podiums > b.podiums;
         });
@@ -4607,7 +4645,7 @@ void update_overlay(const ss::Settings &s) // flow thread, g_lock held
             if (m.year == st.year - 1 && (m.kind == "transfer" || m.kind == "promotion" || m.kind == "comeback") && o.cover_moves.size() < 10)
                 o.cover_moves.push_back(ui_move(m));
 
-    auto breaking = ss::take_breaking(g_state, 4);
+    auto breaking = publish_breaking_news ? ss::take_breaking(g_state, 4) : std::vector<ss::NewsItem>{};
     // 1.1.4: only the new ones; what still waits on screen is carried over when the render thread takes this data
     for (UiAlert &a : new_alerts)
         o.alerts.push_back(std::move(a));
@@ -5357,6 +5395,8 @@ bool progressive_save_allowed()
     return applied;
 }
 
+#include "progressive_recovery.inl"
+
 bool historical_write_readback(std::vector<RealSeat> after, const std::vector<RealSeat> &before,
                                const RealSeat &outgoing, uint32_t incoming)
 {
@@ -5483,7 +5523,9 @@ void on_hub()
     if (g_real_career) {
         g_grid_read_now = g_grid_valid_now = false;
         std::string reason;
-        if (!verify_progressive_hq(pos, verified, &reason)) {
+        const auto recovery = recover_progressive_market(pos, reason);
+        if (recovery == ProgressiveRecovery::held || !verify_progressive_hq(pos, verified, &reason)) {
+            progressive.verified_round = 0;
             char detail[256];
             std::snprintf(detail, sizeof detail, "%s (year %d, season index %d, weekend %d of %d, %zu checked seats)",
                           reason.c_str(), progressive_display.year, pos ? pos->season_index : -1,
@@ -5496,6 +5538,8 @@ void on_hub()
             return;
         }
         progressive_display.last_hold.clear();
+        if (show_recovery_checkpoint(*pos, verified, s))
+            return;
     } else {
         follow_career_id();
     }
@@ -5943,7 +5987,7 @@ void frame_tick(double dt, void *)
         g_round_poll = 2.0;
         if (g_loaded)
             if (auto pos = career::current_round(); (pos && pos->season_index * 100 + pos->round != g_round_seen) ||
-                (g_real_career && !market_active())) {
+                (g_real_career && (!market_active() || (pos && recovery_checkpoint_changed(*pos))))) {
                 log("[silly-season] hub: the game's round changed to %d (season index %d) after Team HQ opened",
                     pos ? pos->round : 0, pos ? pos->season_index : -1);
                 tm.mark("round check");

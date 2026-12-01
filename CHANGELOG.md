@@ -1,3 +1,8 @@
+# Fork build 1.1.52+standings.2.f2.1.branding.1.pc3.1
+
+- Team HQ can recover a historical Progressive career whose addon market was saved as 2026 with historical mode off. Recovery checks the permanent slot, player, lineup and completed weekends before correcting the season and its projected moves.
+- Recovery keeps the original storage and career attachment together in the addon's `careers/<slot>.json.pc3-original` backup. If the evidence disagrees or either save copy cannot be verified, the market stays on hold.
+
 # Fork build 1.1.52+standings.2.f2.1.branding.1.pc2.9
 
 - Historical careers follow verified drivers across simulated weekends, scheduled substitutions and unscheduled lineup changes. Current grids and next-season forecasts have separate sections.
