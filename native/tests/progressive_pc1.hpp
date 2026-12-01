@@ -851,7 +851,7 @@ void progressive_legacy_display(::fake::Game &g, const json::Value &baseline, bo
     c.enter_hub();
     g.frames(2.5);
     // A banner already handed to the renderer must not survive the pending snapshot.
-    g_ov.banners.push_back(story);
+    g_ov.banners.push_back({story});
 
     career::events::SeasonStart report{sizeof(report), 1, 2017, 0};
     g.hook("career.season.start", &report);

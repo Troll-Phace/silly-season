@@ -1,3 +1,8 @@
+# Fork build 1.1.52+standings.2.f2.1.branding.1.pc4.1
+
+- Progressive career headlines, the ticker, banners and team cards use the same team identity. Enabled Real Liveries names take precedence over the season pack's names.
+- The projected grid shows next season's branding. Historical news and moves use the year recorded with each item.
+
 # Fork build 1.1.52+standings.2.f2.1.branding.1.pc3.1
 
 - Team HQ can recover a historical Progressive career whose addon market was saved as 2026 with historical mode off. Recovery checks the permanent slot, player, lineup and completed weekends before correcting the season and its projected moves.

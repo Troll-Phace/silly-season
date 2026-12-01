@@ -701,6 +701,144 @@ bool historical_transfer_exclusions(int year, int effective_round, int calendar_
     return true;
 }
 
+struct DisplayBrand {
+    std::string name, code;
+    uint32_t colour = 0x808080;
+    std::string catalogue_name;
+};
+
+using DisplayBrands = std::map<std::string, DisplayBrand>;
+
+namespace historical_branding {
+
+bool visible_text(std::string_view text)
+{
+    return !text.starts_with("lng_") && text.find_first_not_of(' ') != std::string_view::npos &&
+           std::none_of(text.begin(), text.end(), [](unsigned char c) { return c < 32 || c == 127; });
+}
+
+std::optional<uint32_t> menu_colour(std::string_view colour)
+{
+    if ((colour.size() != 7 && colour.size() != 9) || colour.front() != '#')
+        return std::nullopt;
+    colour.remove_prefix(1);
+    uint32_t argb = 0;
+    const auto result = std::from_chars(colour.data(), colour.data() + colour.size(), argb, 16);
+    if (result.ec != std::errc{} || result.ptr != colour.data() + colour.size())
+        return std::nullopt;
+    return argb & 0xffffff;
+}
+
+std::string effective_name(const json::Value &title, const json::Value &row)
+{
+    const auto literal = title["literal"].as_string();
+    if (visible_text(literal))
+        return std::string(literal);
+    const auto key = title.as_string();
+    if (key.empty())
+        return {};
+    if (auto text = lang::text(key); text && *text != key && visible_text(*text))
+        return std::move(*text);
+
+    // The effective record establishes which layer applies even before its locale is available.
+    std::string_view fallback;
+    if (const auto *layers = row["layered_names"].if_array()) {
+        for (const auto &layer : *layers) {
+            if (layer["key"].as_string() != key)
+                continue;
+            const auto text = layer["text"].as_string();
+            if (!visible_text(text) || (!fallback.empty() && fallback != text))
+                return {};
+            fallback = text;
+        }
+    }
+    return std::string(fallback);
+}
+
+std::map<int, std::string> display_slots(const json::Value &catalogue)
+{
+    std::map<int, std::string> slots;
+    std::set<int> repeated_slots;
+    std::set<std::string> teams, repeated_teams;
+    const auto *rows = catalogue["slots"].if_array();
+    if (!rows)
+        return slots;
+    for (const auto &row : *rows) {
+        if (!progressive_lineup::integer(row["slot"], 1, 12))
+            continue;
+        const int slot = static_cast<int>(row["slot"].as_int());
+        const std::string team(row["team"].as_string());
+        if (!slots.try_emplace(slot, team).second)
+            repeated_slots.insert(slot);
+        if (!teams.insert(team).second)
+            repeated_teams.insert(team);
+    }
+    std::erase_if(slots, [&](const auto &entry) {
+        return entry.second.empty() || repeated_slots.contains(entry.first) || repeated_teams.contains(entry.second);
+    });
+    return slots;
+}
+
+} // namespace historical_branding
+
+DisplayBrands historical_brands(int year)
+{
+    using namespace historical_branding;
+    DisplayBrands brands;
+    const auto &catalogue = std::as_const(g_real);
+    const auto *rows = catalogue["seasons"][std::to_string(year)]["teams"].if_array();
+    if (!rows)
+        return brands;
+
+    const auto slots = display_slots(catalogue);
+    std::map<std::string, const json::Value *> by_team;
+    for (const auto &row : *rows) {
+        if (!progressive_lineup::integer(row["slot"], 1, 12))
+            continue;
+        const auto slot = slots.find(static_cast<int>(row["slot"].as_int()));
+        if (slot == slots.end())
+            continue;
+        const auto [it, inserted] = by_team.try_emplace(slot->second, &row);
+        if (!inserted)
+            it->second = nullptr; // Two rows cannot establish a team identity for the same stable slot.
+    }
+
+    // Reading the versioned JSON keeps missing menu colours distinguishable from real black.
+    const Registry<json::Value> identities{teams::identities.at_major()};
+    const auto &stock_teams = std::as_const(g_baseline)["teams"];
+    for (const auto &[id, row] : by_team) {
+        if (!row || (*row)["kind"].as_string() != "real")
+            continue;
+        DisplayBrand brand;
+        if (const auto name = (*row)["name"].as_string(); visible_text(name))
+            brand.name = brand.catalogue_name = name;
+        if (const auto code = (*row)["code"].as_string(); visible_text(code))
+            brand.code = code;
+        std::string ref((*row)["team_ref"].as_string());
+        if (const auto stock = (*row)["stock_team"].as_string(); !stock.empty()) {
+            if (ref.empty())
+                ref = "game/" + std::string(stock);
+            const auto &colour = stock_teams[stock]["colour"];
+            if (progressive_lineup::integer(colour, 0, 0xffffff))
+                brand.colour = static_cast<uint32_t>(colour.as_int());
+        }
+        const auto separator = ref.find('/');
+        if (separator != std::string::npos && separator != 0 && separator + 1 < ref.size()) {
+            if (const auto identity = identities.get(identities[ref])) {
+                const auto &names = (*identity)["names"];
+                if (auto name = effective_name(names["title"], *row); !name.empty())
+                    brand.name = std::move(name);
+                if (const auto code = names["code"].as_string(); visible_text(code))
+                    brand.code = code;
+                if (const auto colour = menu_colour((*identity)["colours"]["menu"].as_string()))
+                    brand.colour = *colour;
+            }
+        }
+        brands.emplace(id, std::move(brand));
+    }
+    return brands;
+}
+
 // the year's real season as the market takes it
 ss::RealSeason real_season_of(int year)
 {

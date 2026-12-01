@@ -11,6 +11,8 @@ struct Lang {
 
 inline Lang lang_of(std::string_view code) { return Lang{code != "en"}; }
 
+std::string upper(std::string_view s);
+
 // news titles
 std::string t_rumour(Lang l);
 std::string t_talks(Lang l);

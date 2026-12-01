@@ -999,11 +999,6 @@ void start(const std::string &group); // game_pool.inl: read the career's driver
 }
 void start_db_labels(); // the game database's driver labels, read in the background (below)
 
-struct DisplayBrand {
-    std::string name, code;
-    uint32_t colour = 0x808080;
-};
-
 struct ProgressiveDisplay {
     std::string owner;
     uintptr_t entity = 0;
@@ -1011,7 +1006,6 @@ struct ProgressiveDisplay {
     bool refresh = false;
     bool pending_overlay = false;
     std::string last_hold;
-    std::map<std::string, DisplayBrand> teams;
 };
 ProgressiveDisplay progressive_display;
 
@@ -1260,6 +1254,8 @@ int g_talent_ratings_year = 0;
 std::unordered_map<std::string, std::string> g_lang_now;
 bool g_lang_refresh_due = false;
 
+std::array<ss::State::Mail, 3> display_mails(const ss::Settings &s);
+
 // refresh: false while a menu of ours is open (the refresh is a visible hitch); it then waits for the
 // next call that may refresh (Team HQ)
 void apply_texts(const ss::Settings &s, bool refresh = true)
@@ -1279,12 +1275,13 @@ void apply_texts(const ss::Settings &s, bool refresh = true)
             g_lang_refresh_due = true;
         }
     };
-    set("lng_silly_season_mail_preview_subject", g_state.mail_preview.subject);
-    set("lng_silly_season_mail_preview_body", g_state.mail_preview.body);
-    set("lng_silly_season_mail_radar_subject", g_state.mail_radar.subject);
-    set("lng_silly_season_mail_radar_body", g_state.mail_radar.body);
-    set("lng_silly_season_mail_grid_subject", g_state.mail_grid.subject);
-    set("lng_silly_season_mail_grid_body", g_state.mail_grid.body);
+    const auto [preview, radar, grid] = display_mails(s);
+    set("lng_silly_season_mail_preview_subject", preview.subject);
+    set("lng_silly_season_mail_preview_body", preview.body);
+    set("lng_silly_season_mail_radar_subject", radar.subject);
+    set("lng_silly_season_mail_radar_body", radar.body);
+    set("lng_silly_season_mail_grid_subject", grid.subject);
+    set("lng_silly_season_mail_grid_body", grid.body);
     for (auto &[key, text] : ss::name_overrides(g_state)) {
         set(key, text);
         if (std::find(g_name_keys.begin(), g_name_keys.end(), key) == g_name_keys.end())
@@ -3086,6 +3083,12 @@ struct UiNews {
     int updates = 0;                // older items of the same story stacked under this one
     std::vector<std::string> older; // their titles, newest first
     std::string driver_id, team_id; // the story's driver and team: a click opens their card
+    std::optional<uint32_t> team_colour;
+};
+
+struct UiBanner {
+    ss::NewsItem story;
+    std::optional<DisplayBrand> brand;
 };
 
 struct UiRumour {
@@ -3334,7 +3337,7 @@ struct OverlayData {
     std::string player_team, player_code, teammate;
     uint32_t player_col = 0;
     int player_contract = 0, loyalty = 0;
-    std::deque<ss::NewsItem> banners;
+    std::deque<UiBanner> banners;
     // 1.1.0 phase 3
     int deadline = 0;               // deadline day: races left (1, 2), 0 when it isn't
     std::vector<UiAward> awards;    // newest first
@@ -3540,38 +3543,151 @@ void observe_display_year(const events::Context &ctx, const career::events::Seas
                               start ? start->year : view->year, start ? start->season_index : view->season});
 }
 
-void refresh_display_brands()
-{
-    auto &display = progressive_display;
-    display.refresh = false;
-    display.teams.clear();
-    const auto &catalogue = std::as_const(g_real);
-    const auto *rows = catalogue["seasons"][std::to_string(display.year)]["teams"].if_array();
-    if (!rows)
-        return;
-    for (const auto &row : *rows) {
-        auto slot = g_real_slots.find(static_cast<int>(row["slot"].as_int()));
-        if (slot == g_real_slots.end())
-            continue;
-        DisplayBrand brand{std::string(row["name"].as_string()), std::string(row["code"].as_string())};
-        std::string ref(row["team_ref"].as_string());
-        if (const auto stock = row["stock_team"].as_string(); !stock.empty()) {
-            if (ref.empty()) ref = "game/" + std::string(stock);
-            brand.colour = static_cast<uint32_t>(g_baseline["teams"][std::string(stock)]["colour"].as_int(brand.colour));
-        }
-        if (!ref.empty()) {
-            if (auto identity = teams::identities.get(teams::identities[ref])) {
-                const auto &title = identity->names.title;
-                auto name = title.is_literal() ? std::optional<std::string>(title.str()) : lang::text(title.str());
-                if (name && !name->empty() && (title.is_literal() || *name != title.str()))
-                    brand.name = *name;
-                if (!identity->names.code.empty())
-                    brand.code = identity->names.code;
-                brand.colour = identity->colours.menu.argb() & 0xffffff;
+// A presentation pass reads each needed year once. The registry may resolve more fields at
+// the next HQ visit, so the resulting names never outlive a report or overlay snapshot.
+class HistoricalPresentation {
+public:
+    explicit HistoricalPresentation(const ss::State &state) : state_(state) {}
+
+    bool has_year(int year) const
+    {
+        return g_real_career && year >= g_real_first && year <= g_real_last &&
+               std::as_const(g_real)["seasons"][std::to_string(year)].is_object();
+    }
+
+    const DisplayBrands &brands(int year)
+    {
+        auto [it, fresh] = years_.try_emplace(year);
+        if (fresh && has_year(year))
+            it->second = historical_brands(year);
+        return it->second;
+    }
+
+    const DisplayBrand *find(const std::string &id, int year)
+    {
+        const auto &era = brands(year);
+        const auto it = era.find(id);
+        return it == era.end() ? nullptr : &it->second;
+    }
+
+    std::string name(const ss::Team &team, int year)
+    {
+        if (const auto *brand = find(team.id, year); brand && !brand->name.empty())
+            return brand->name;
+        return team.name;
+    }
+
+    DisplayBrand identity(const ss::Team &team, int year)
+    {
+        DisplayBrand shown;
+        if (const auto *brand = find(team.id, year))
+            shown = *brand;
+        else if (!has_year(year))
+            shown.colour = team.colour;
+        if (shown.name.empty()) shown.name = team.name;
+        if (shown.code.empty()) shown.code = team.code;
+        return shown;
+    }
+
+    std::string text(const std::string &s, int year, int source_year = 0)
+    {
+        if (s.empty() || brands(year).empty())
+            return s;
+        auto [it, fresh] = aliases_.try_emplace({year, source_year});
+        if (fresh) {
+            const auto &source = brands(source_year ? source_year : year);
+            for (const auto &[id, target] : brands(year)) {
+                if (target.name.empty())
+                    continue;
+                auto add = [&](const std::string &alias) {
+                    const std::string capitals = ss::text::upper(alias);
+                    if (capitals != alias)
+                        add_alias(it->second, alias, target.name);
+                    add_alias(it->second, capitals, ss::text::upper(target.name));
+                };
+                add(target.catalogue_name);
+                add(target.name);
+                if (source_year) {
+                    if (auto from = source.find(id); from != source.end())
+                        add(from->second.catalogue_name);
+                }
+                if (year == state_.year || source_year == state_.year)
+                    if (const ss::Team *market = state_.team(id))
+                        add(market->name);
             }
         }
-        display.teams.emplace(slot->second, std::move(brand));
+        std::string result;
+        size_t pos = 0;
+        auto word = [](char c) { return c == '_' || std::isalnum(static_cast<unsigned char>(c)); };
+        while (pos < s.size()) {
+            size_t next = std::string::npos, length = 0;
+            const std::string *replacement = nullptr;
+            for (const auto &[alias, name] : it->second) {
+                size_t at = s.find(alias, pos);
+                while (at != std::string::npos &&
+                       ((at && word(s[at - 1])) || (at + alias.size() < s.size() && word(s[at + alias.size()]))))
+                    at = s.find(alias, at + 1);
+                if (at != std::string::npos && (at < next || (at == next && alias.size() > length))) {
+                    next = at;
+                    length = alias.size();
+                    replacement = &name;
+                }
+            }
+            result.append(s, pos, next == std::string::npos ? next : next - pos);
+            if (!replacement)
+                break;
+            result += *replacement;
+            pos = next + length;
+        }
+        return result;
     }
+
+    std::string news_body(const ss::NewsItem &story)
+    {
+        return story.kind == "grid" && has_year(story.year)
+                   ? text(story.body, story.year + 1, story.year)
+                   : text(story.body, story.year);
+    }
+
+private:
+    using Aliases = std::map<std::string, std::string>;
+
+    static void add_alias(Aliases &aliases, const std::string &alias, const std::string &replacement)
+    {
+        if (alias.empty())
+            return;
+        auto [it, fresh] = aliases.try_emplace(alias, replacement);
+        // Matching an ambiguous name still consumes it, so a shorter alias cannot rewrite part of it.
+        if (!fresh && it->second != replacement)
+            it->second = alias;
+    }
+
+    const ss::State &state_;
+    std::map<int, DisplayBrands> years_;
+    std::map<std::pair<int, int>, Aliases> aliases_;
+};
+
+std::array<ss::State::Mail, 3> display_mails(const ss::Settings &s)
+{
+    const auto &state = g_state;
+    auto preview = state.mail_preview, radar = state.mail_radar, grid = state.mail_grid;
+    HistoricalPresentation display(state);
+    const int year = state.year;
+    if (!display.brands(year).empty() && market_active()) {
+        preview.body = display.text(preview.body, year);
+        radar.body = display.text(radar.body, year);
+        // The grid mail opens with next year's lineup, followed by this year's moves and awards.
+        const std::string lineup = ss::report_grid(state, s);
+        if (grid.body.starts_with(lineup)) {
+            auto forecast = ss::report_grid(state, s, [&](const ss::Team &team, int season) {
+                return display.name(team, season);
+            });
+            grid.body = forecast + display.text(grid.body.substr(lineup.size()), year);
+        } else {
+            grid.body = display.text(grid.body, year);
+        }
+    }
+    return {std::move(preview), std::move(radar), std::move(grid)};
 }
 
 std::string historical_driver_name(std::string_view id)
@@ -3583,7 +3699,7 @@ std::string historical_driver_name(std::string_view id)
     return name.empty() ? name_from_label(key) : std::string(name);
 }
 
-std::vector<UiTeam> historical_entry_list()
+std::vector<UiTeam> historical_entry_list(const DisplayBrands &brands)
 {
     const auto &display = progressive_display;
     const auto &season = std::as_const(g_real)["seasons"][std::to_string(display.year)];
@@ -3600,8 +3716,8 @@ std::vector<UiTeam> historical_entry_list()
         if (row["kind"].as_string() != "real" || !drivers || drivers->size() != 2 || slot == g_real_slots.end() ||
             !team_ids.insert(slot->second).second)
             return {};
-        const auto brand = display.teams.find(slot->second);
-        if (brand == display.teams.end() || brand->second.name.empty())
+        const auto brand = brands.find(slot->second);
+        if (brand == brands.end() || brand->second.name.empty())
             return {};
         UiTeam team;
         team.id = slot->second;
@@ -3746,11 +3862,11 @@ void update_overlay(const ss::Settings &s, bool publish_breaking_news = true) //
                                        progressive_display.season != st.season_index || o.market_year_conflict);
     o.fresh = o.waiting_year && !progressive_display.pending_overlay;
     progressive_display.pending_overlay = o.waiting_year;
-    if (progressive_display.refresh)
-        refresh_display_brands();
+    progressive_display.refresh = false;
+    HistoricalPresentation historical(st);
     if (o.waiting_year) {
         if (o.display_year && historical_display_owned()) {
-            auto entries = historical_entry_list();
+            auto entries = historical_entry_list(historical.brands(o.display_year));
             if (!entries.empty())
                 o.grid = read_historical_grid(es, entries);
             if (o.grid.empty() && !entries.empty() && historical_display_owned()) {
@@ -3763,18 +3879,15 @@ void update_overlay(const ss::Settings &s, bool publish_breaking_news = true) //
     }
     // A verified ordinary market can advance past the last year the provider reports.
     o.display_year = st.year;
-    // Project just the teams. Results, contracts and all market decisions continue to use the saved state.
+    // Project just the teams. Results, contracts and market decisions use the saved state.
     std::vector<ss::Team> branded;
-    if (g_real_career && progressive_display.year == st.year && !progressive_display.teams.empty()) {
+    if (historical.has_year(st.year)) {
         branded = st.teams;
         for (auto &team : branded) {
-            auto it = progressive_display.teams.find(team.id);
-            if (it == progressive_display.teams.end())
-                continue;
-            const auto &brand = it->second;
-            if (!brand.name.empty()) team.name = brand.name;
-            if (!brand.code.empty()) team.code = brand.code;
-            team.colour = brand.colour;
+            const auto identity = historical.identity(team, st.year);
+            team.name = identity.name;
+            team.code = identity.code;
+            team.colour = identity.colour;
         }
     }
     const auto &display_teams = branded.empty() ? st.teams : branded;
@@ -3793,35 +3906,10 @@ void update_overlay(const ss::Settings &s, bool publish_breaking_news = true) //
         const auto *team = team_of(id);
         return team ? team->name : id;
     };
-    // Stored stories already contain the market's team names. Translate complete names in the display copy,
-    // in one pass so a new historical name cannot itself be translated as a different team.
-    auto story_text = [&](const std::string &text, int year) {
-        if (branded.empty() || year != st.year) return text;
-        std::string result;
-        size_t pos = 0;
-        while (pos < text.size()) {
-            size_t next = std::string::npos, length = 0;
-            const ss::Team *replacement = nullptr;
-            for (size_t i = 0; i < branded.size(); ++i) {
-                const auto &name = st.teams[i].name;
-                if (name.empty()) continue;
-                size_t at = text.find(name, pos);
-                while (at != std::string::npos &&
-                       ((at && std::isalnum(static_cast<unsigned char>(text[at - 1]))) ||
-                        (at + name.size() < text.size() && std::isalnum(static_cast<unsigned char>(text[at + name.size()])))))
-                    at = text.find(name, at + 1);
-                if (at != std::string::npos && (at < next || (at == next && name.size() > length))) {
-                    next = at;
-                    length = name.size();
-                    replacement = &branded[i];
-                }
-            }
-            result.append(text, pos, next == std::string::npos ? next : next - pos);
-            if (!replacement) break;
-            result += replacement->name;
-            pos = next + length;
-        }
-        return result;
+    auto story_brand = [&](const std::string &id, int year) -> std::optional<DisplayBrand> {
+        if (const ss::Team *team = st.team(id); g_real_career && team)
+            return historical.identity(*team, year);
+        return std::nullopt;
     };
     o.year = st.year;
     o.round = st.round;
@@ -3846,21 +3934,26 @@ void update_overlay(const ss::Settings &s, bool publish_breaking_news = true) //
                     ++top.updates;
                     top.unread = top.unread || unread;
                     if (top.older.size() < 4)
-                        top.older.push_back(story_text(it->title, it->year));
+                        top.older.push_back(historical.text(it->title, it->year));
                     continue;
                 }
             if (!key.empty())
                 story[key] = o.news.size();
-            o.news.push_back({it->id, it->year, it->round, it->kind, story_text(it->title, it->year), story_text(it->body, it->year), unread, 0, {}, it->driver,
-                              !it->to.empty() ? it->to : it->from});
+            const auto &team = it->to.empty() ? it->from : it->to;
+            const auto brand = story_brand(team, it->year);
+            o.news.push_back({it->id, it->year, it->round, it->kind, historical.text(it->title, it->year),
+                              historical.news_body(*it), unread, 0, {}, it->driver, team,
+                              brand ? std::optional<uint32_t>(brand->colour) : std::nullopt});
         }
     }
 
     if (const ss::State::Press *q = ss::press_pending(st)) {
         o.press_pending = true;
         o.press_id = q->id;
-        o.press_question = q->question;
+        o.press_question = historical.text(q->question, st.year);
         o.press_answers = q->answers;
+        for (auto &answer : o.press_answers)
+            answer = historical.text(answer, st.year);
     }
 
     for (auto it = st.deals.rbegin(); it != st.deals.rend(); ++it) {
@@ -3898,16 +3991,16 @@ void update_overlay(const ss::Settings &s, bool publish_breaking_news = true) //
     auto ui_move = [&](const ss::Move &m) {
         UiMove u{m.year, m.round, dname(m.driver), "", "", "", "", m.kind};
         u.driver_id = m.driver;
-        if (const ss::Team *t = team_of(m.from)) {
-            u.from = t->name;
-            u.from_code = t->code;
-            u.from_col = t->colour;
-        }
-        if (const ss::Team *t = team_of(m.to)) {
-            u.to = t->name;
-            u.to_code = t->code;
-            u.to_col = t->colour;
-        }
+        auto show = [&](const std::string &id, std::string &label, std::string &code, uint32_t &colour) {
+            if (const ss::Team *team = st.team(id)) {
+                const auto brand = historical.identity(*team, m.year);
+                label = brand.name;
+                code = brand.code;
+                colour = brand.colour;
+            }
+        };
+        show(m.from, u.from, u.from_code, u.from_col);
+        show(m.to, u.to, u.to_code, u.to_col);
         return u;
     };
     for (auto it = st.history.rbegin(); it != st.history.rend() && o.history.size() < 80; ++it) {
@@ -3917,7 +4010,8 @@ void update_overlay(const ss::Settings &s, bool publish_breaking_news = true) //
     }
 
     auto grid = ss::projected_grid(st, s);
-    for (const ss::Team &t : display_teams) {
+    for (size_t i = 0; i < display_teams.size(); ++i) {
+        const ss::Team &t = display_teams[i];
         // a real season: a team that doesn't race this year or next (Cadillac before 2026) isn't shown
         if (g_real_career && t.seats[0].empty() && t.seats[1].empty() && grid[t.id][0].empty() && grid[t.id][1].empty())
             continue;
@@ -3926,6 +4020,12 @@ void update_overlay(const ss::Settings &s, bool publish_breaking_news = true) //
         UiTeam now{t.id, t.name, t.code, t.td_name, t.colour, ss::team_rank(st, t.id), t.points, t.td_rating, {},
                    st.real || !s.strategies ? "" : t.strategy};
         UiTeam next = now;
+        if (g_real_career) {
+            const auto forecast = historical.identity(st.teams[i], st.year + 1);
+            next.name = forecast.name;
+            next.code = forecast.code;
+            next.col = forecast.colour;
+        }
         for (int k = 0; k < 2; ++k) {
             const std::string &cur = t.seats[static_cast<size_t>(k)];
             now.seat[k] = {cur.empty() ? std::string() : dname(cur), false, !cur.empty() && cur == st.player, cur};
@@ -4069,8 +4169,8 @@ void update_overlay(const ss::Settings &s, bool publish_breaking_news = true) //
             UiDriver u = ui_driver(d);
             for (auto it = st.history.rbegin(); it != st.history.rend(); ++it)
                 if (it->driver == id && !it->from.empty()) {
-                    if (const ss::Team *t = team_of(it->from))
-                        u.last_team = t->name;
+                    if (const ss::Team *t = st.team(it->from))
+                        u.last_team = historical.name(*t, it->year);
                     break;
                 }
             o.free_agents.push_back(std::move(u));
@@ -4120,7 +4220,8 @@ void update_overlay(const ss::Settings &s, bool publish_breaking_news = true) //
     o.midseason_on = s.midseason && !st.observer;
     o.deadline_on = s.deadline && !st.real;
     for (auto it = st.awards.rbegin(); it != st.awards.rend() && o.awards.size() < 30; ++it)
-        o.awards.push_back({it->year, it->key, it->name, it->line});
+        o.awards.push_back({it->year, it->key, it->key == "constructors" ? historical.text(it->name, it->year) : it->name,
+                            historical.text(it->line, it->year)});
     if (!st.player.empty() && !st.real) {
         o.scout_own = !team_of(st.player_team);
         for (const ss::ScoutPick &pk : ss::scout(st, s, "", 12)) {
@@ -4210,12 +4311,15 @@ void update_overlay(const ss::Settings &s, bool publish_breaking_news = true) //
             for (const ss::Move &m : st.history) {
                 if (m.driver != id || m.to.empty() || m.kind == "renewal")
                     continue;
-                const ss::Team *t = team_of(m.to);
+                const ss::Team *t = st.team(m.to);
                 // a move made during a season counts from that season; the winter's moves from the next one
                 bool now = m.kind == "replaced" || m.kind == "promoted" || m.kind == "demoted";
                 int year = now ? m.year : m.year + 1;
-                if (t && (c.path.empty() || c.path.back().team != t->name))
-                    c.path.push_back({year, t->name, t->code, t->colour});
+                if (t) {
+                    const auto brand = historical.identity(*t, year);
+                    if (c.path.empty() || c.path.back().team != brand.name)
+                        c.path.push_back({year, brand.name, brand.code, brand.colour});
+                }
             }
             if (c.path.size() > 6)
                 c.path.erase(c.path.begin(), c.path.end() - 6);
@@ -4653,8 +4757,8 @@ void update_overlay(const ss::Settings &s, bool publish_breaking_news = true) //
         o.alerts.pop_front();
     if (o.enabled)
         for (ss::NewsItem &n : breaking) {
-            n.title = story_text(n.title, n.year);
-            n.body = story_text(n.body, n.year);
+            n.title = historical.text(n.title, n.year);
+            n.body = historical.news_body(n);
             const ss::Driver *d = st.driver(n.driver);
             // a retiring driver's farewell gets its own card, deadline day its own strip
             if (n.kind == "farewell" && d) {
@@ -4667,7 +4771,11 @@ void update_overlay(const ss::Settings &s, bool publish_breaking_news = true) //
                 f.podiums = ct.podiums;
                 f.titles = ct.titles;
                 f.age = d->age(st.year);
-                if (const ss::Team *t = team_of(d->team)) {
+                if (const auto brand = story_brand(n.from.empty() ? d->team : n.from, n.year)) {
+                    f.team = brand->name;
+                    f.code = brand->code;
+                    f.col = brand->colour;
+                } else if (const ss::Team *t = team_of(d->team)) {
                     f.team = t->name;
                     f.code = t->code;
                     f.col = t->colour;
@@ -4686,12 +4794,20 @@ void update_overlay(const ss::Settings &s, bool publish_breaking_news = true) //
                 sg.age = d->age(st.year + 1);
                 sg.value = ss::driver_value(*d);
                 sg.salary = ss::text::salary_short(ss::text::lang_of(s.lang), d->salary);
-                if (const ss::Team *t = team_of(n.from)) {
+                if (const auto brand = story_brand(n.from, n.year)) {
+                    sg.from = brand->name;
+                    sg.from_code = brand->code;
+                    sg.from_col = brand->colour;
+                } else if (const ss::Team *t = team_of(n.from)) {
                     sg.from = t->name;
                     sg.from_code = t->code;
                     sg.from_col = t->colour;
                 }
-                if (const ss::Team *t = team_of(n.to)) {
+                if (const auto brand = story_brand(n.to, n.year)) {
+                    sg.to = brand->name;
+                    sg.to_code = brand->code;
+                    sg.to_col = brand->colour;
+                } else if (const ss::Team *t = team_of(n.to)) {
                     sg.to = t->name;
                     sg.to_code = t->code;
                     sg.to_col = t->colour;
@@ -4700,7 +4816,8 @@ void update_overlay(const ss::Settings &s, bool publish_breaking_news = true) //
                 o.signings.push_back(std::move(sg));
                 continue;
             }
-            o.banners.push_back(std::move(n));
+            auto brand = story_brand(n.to.empty() ? n.from : n.to, n.year);
+            o.banners.push_back({std::move(n), std::move(brand)});
         }
     while (o.signings.size() > 3)
         o.signings.pop_front();
@@ -4756,6 +4873,11 @@ void show_news()
     auto items = ss::take_news(g_state, s, 3);
     if (items.empty())
         return;
+    HistoricalPresentation historical(g_state);
+    for (auto &item : items) {
+        item.title = historical.text(item.title, item.year);
+        item.body = historical.news_body(item);
+    }
     std::string body;
     for (const ss::NewsItem &n : items) {
         if (!body.empty())
@@ -5919,8 +6041,11 @@ void frame_tick(double dt, void *)
             bool from_hub = g_press_from_hub.exchange(false);
             if (ss::answer_press(g_state, s, choice)) {
                 log("[silly-season] press: answered %d", choice + 1);
-                if (from_hub && !g_state.news.empty())
-                    g_report = g_state.news.back().title + "\n" + g_state.news.back().body;
+                if (from_hub && !g_state.news.empty()) {
+                    HistoricalPresentation historical(g_state);
+                    const auto &item = g_state.news.back();
+                    g_report = historical.text(item.title, item.year) + "\n" + historical.news_body(item);
+                }
                 ss::refresh_mails(g_state, s);
                 apply_texts(s);
                 update_overlay(s);
@@ -6144,11 +6269,15 @@ SWOFTY_ON_CHANGE(menu, std::string_view v)
     }
     ss::Settings s = settings();
     ss::localize(g_state, s.lang != "en");
+    HistoricalPresentation historical(g_state);
+    auto team_name = [&](const ss::Team &team, int year) { return historical.name(team, year); };
     if (v == "noticias") {
         std::string out = std::string(s.lang == "en" ? "LATEST NEWS" : "ÚLTIMAS NOTICIAS") + "\n";
         int n = 0;
-        for (auto it = g_state.news.rbegin(); it != g_state.news.rend() && n < 5; ++it, ++n)
-            out += "- " + it->title + ": " + it->body.substr(0, it->body.find('\n')) + "\n";
+        for (auto it = g_state.news.rbegin(); it != g_state.news.rend() && n < 5; ++it, ++n) {
+            const std::string body = historical.news_body(*it);
+            out += "- " + historical.text(it->title, it->year) + ": " + body.substr(0, body.find('\n')) + "\n";
+        }
         g_report = out;
     } else if (v == "bolsa") {
         g_report = ss::report_stock(g_state, s);
@@ -6176,15 +6305,17 @@ SWOFTY_ON_CHANGE(menu, std::string_view v)
     } else if (v == "fichajes") {
         g_report = ss::report_deals(g_state, s);
     } else if (v == "parrilla") {
-        g_report = ss::report_grid(g_state, s);
+        g_report = ss::report_grid(g_state, s, team_name);
     } else if (v == "contratos") {
         g_report = ss::report_contracts(g_state, s);
     } else if (v == "mercado") {
         g_report = ss::report_driver_market(g_state, s);
     } else if (v == "historial") {
-        g_report = ss::report_history(g_state, s);
+        g_report = ss::report_history(g_state, s, team_name);
     }
     if (!g_report.empty()) {
+        if (v != "noticias" && v != "parrilla" && v != "historial")
+            g_report = historical.text(g_report, g_state.year);
         ss::mark_seen(g_state);
         apply_texts(s);
         update_overlay(s);

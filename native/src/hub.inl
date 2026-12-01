@@ -686,7 +686,7 @@ int press_sel = 0;
 Clock::time_point last_frame, opened_at, tab_at;
 bool banner_on = false;
 Clock::time_point banner_at;
-ss::NewsItem banner;
+UiBanner banner;
 // 1.1.0 hub: each page's scroll, kept while the panel is closed; the side a new page slides in from; the
 // scroll bar held by the mouse; the press answer just sent (shown until the paddock reacts)
 std::array<float, 32> page_scroll{};
@@ -2350,7 +2350,7 @@ float hero_story(const Ctx &c, float x, float y, float w, float h, const UiNews 
     Reveal r(c);
     ui::Tag tag = ui::news_tag(n.kind);
     uint32_t tc = team_colour(d, n.team_id);
-    uint32_t base = tc ? tc : (tag.col >> 8);
+    uint32_t base = n.team_colour.value_or(tc ? tc : (tag.col >> 8));
     bool hov = c.hover(x, y, w, h);
     ui::card(c.p, x, y, w, h, k, hov);
     {

@@ -30,6 +30,8 @@ template <size_t N> const char *choose(const char *const (&list)[N], int pick)
     return list[static_cast<size_t>(pick < 0 ? -pick : pick) % N];
 }
 
+} // namespace
+
 // capitals, also for the accented Latin letters in UTF-8 (é -> É)
 std::string upper(std::string_view s)
 {
@@ -47,6 +49,8 @@ std::string upper(std::string_view s)
     }
     return out;
 }
+
+namespace {
 
 // a driver in a headline: his surname, in capitals
 std::string who(const std::string &name)

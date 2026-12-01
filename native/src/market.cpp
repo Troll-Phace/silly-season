@@ -4687,7 +4687,7 @@ std::string report_contracts(const State &st, const Settings &s)
     return out;
 }
 
-std::string report_grid(const State &st, const Settings &s)
+std::string report_grid(const State &st, const Settings &s, const ReportTeamName &name)
 {
     auto g = projected_grid(st, s);
     std::string out = text::h_grid(L(s), st.year + 1, st.finalised && !(st.real && st.historical_lineup_round)) + "\n";
@@ -4695,15 +4695,21 @@ std::string report_grid(const State &st, const Settings &s)
         if (!t.active)
             continue;
         auto &pair = g[t.id];
-        out += t.name + ": " + (pair[0].empty() ? text::unknown_seat(L(s)) : driver_name(st, pair[0])) + " / " +
+        out += (name ? name(t, st.year + 1) : t.name) + ": " +
+               (pair[0].empty() ? text::unknown_seat(L(s)) : driver_name(st, pair[0])) + " / " +
                (pair[1].empty() ? text::unknown_seat(L(s)) : driver_name(st, pair[1])) + "\n";
     }
     return out;
 }
 
-std::string report_history(const State &st, const Settings &s)
+std::string report_history(const State &st, const Settings &s, const ReportTeamName &name)
 {
     std::string out = text::h_history(L(s)) + "\n";
+    auto label = [&](const std::string &id, int year) {
+        if (id.empty()) return std::string("-");
+        if (const Team *team = st.team(id); name && team) return name(*team, year);
+        return team_name(st, id);
+    };
     int n = 0;
     for (auto it = st.history.rbegin(); it != st.history.rend() && n < 12; ++it) {
         if (it->kind == "renewal")
@@ -4714,8 +4720,7 @@ std::string report_history(const State &st, const Settings &s)
             continue;
         }
         out += std::to_string(it->year) + " - " + driver_name(st, it->driver) + ": " +
-               (it->from.empty() ? std::string("-") : team_name(st, it->from)) + " > " +
-               (it->to.empty() ? std::string("-") : team_name(st, it->to)) + " (" + text::kind(L(s), it->kind) + ")\n";
+               label(it->from, it->year) + " > " + label(it->to, it->year) + " (" + text::kind(L(s), it->kind) + ")\n";
         ++n;
     }
     if (!n)

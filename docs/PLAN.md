@@ -6,7 +6,7 @@ The market work proceeds through PC2, PC3 and PC5. The 2017 display work from PC
 | PC1 | Research and synthetic reproduction complete. The owner supplies the year. Progressive 0.8.12 provides no exposed completion verdict. PC2 independently verifies the lineup. |
 | PC2 | PC2.9 is on fork main. Implementation delivered. Fresh 2017 play reached six classified GPs and the scheduled return was confirmed. Remaining live checks are tracked under PC6. |
 | PC3 | Complete on fork main at `a972201` via [PR #10](https://github.com/Troll-Phace/silly-season/pull/10). The isolated fixture covers 2017 saved as 2026, two reloads and the following GP. [Recovery evidence](PROGRESS.md#pc3-legacy-market-recovery) |
-| PC4 | 2017 F7 and banner branding delivered in fork PR #2. Broader era, slot-switch and post-history coverage remains. |
+| PC4 | Implemented and verified for fork PR review. Live display checks remain in PC6. [Branding evidence](PROGRESS.md#pc4-historical-team-identity) |
 | PC5 | Synthetic rollover and final-year handoff checks passed. Multi-season in-game verification remains pending. |
 | PC6 | PC3.1 package verified locally. Earlier EA play confirmed 2017 branding on PC2.9. Live legacy recovery, signing persistence and season transitions remain open. |
 
@@ -47,10 +47,10 @@ The recovery checkpoint belongs at idle Team HQ on a resumed, permanent slot. Bi
 Exercise recovery through the normal plugin callbacks with two save copies. Check a valid repair, two reloads, an already correct market, missing or conflicting evidence and a partial persistence failure. Verify the focused fixtures and the native and framework suites before delivering one fork PR for review.
 
 ## PC4 — Historical display identity across F7 and banners
-- PC4.1: inspect RealSeason, Team and existing data/years schema; define season-specific name/code/color mapping for stable slot IDs in history.inl and market.hpp/.cpp. Use validated available era metadata; if color not supplied, use an attributed local map or explicit neutral fallback, not 2026 masquerading as historical.
-- PC4.2: audit hub.inl, overlays.inl and report/text consumers for consistent mapped identity; preserve stable internal IDs, localization and existing layout. Do not redesign or add logo assets.
-- PC4.3: update native/tests/history_test.cpp and overlay_preview.cpp with original era fixtures and verify English/Spanish at 720p/1080p. Test 2017 Force India/Sauber and later renamed teams, unknown slots and post-history behavior.
-- Acceptance: historical names/codes/colors consistent across validated views, baseline modern mode unchanged, preview images reviewed, no layout regression. Run history/plugin plus preview and quick. The user confirmed the existing 2017 EA display. A different-year EA slot round trip and post-history branding still need verification.
+- **PC4.1 · Resolve identity.** In `history.inl`, map the Progressive catalogue year and slot to the stable team ID. Read the enabled team registry and locale for its effective name, code and menu color. Use the season catalogue name and code when needed. Use neutral gray when the historical color is unavailable, with an explicit stock-team reference eligible for its own baseline color.
+- **PC4.2 · Present identity.** In `plugin.cpp` and the report formatters, resolve current team cards in the active year, forecast rows in the projected year, and archives and news in their recorded year. Use the same presentation for F7, the ticker, banners, Team HQ reports and mail. Handle uppercase headlines and mixed-case bodies. Preserve team IDs, stored market data, existing layout and ordinary career branding.
+- **PC4.3 · Verify.** Exercise pack-only and Real Liveries versions of the 2017 story, Force India and Sauber, a renamed team in a later era, malformed or unknown slots, a slot round trip, and the ordinary market after handoff. Review native preview images in English and Spanish at 720p and 1080p. Run the focused native suites, quick and full native builds, and the framework checks before opening one fork PR for review.
+- **Live acceptance.** The earlier 2017 display was confirmed in EA. A different-year slot round trip and post-history branding remain manual checks under PC6, with separate authorization for installation or live save work.
 
 ## PC5 — Multi-year progression and compatibility regression
 - PC5.1: integrate year transition, midseason changes and calendar length; test historical → historical and final historical → normal market once, including a skipped/unsupported year, reopened save, multiple career IDs and user-created driver stat-ID collision.
